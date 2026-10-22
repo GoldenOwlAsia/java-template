@@ -18,7 +18,7 @@ Follow existing handlers: `VerifyUserMailHandler`, `CompleteUserMailHandler`.
 3. Create `email/template/<Name>MailHandler.java` extending `AbstractMailHandler`.
 4. Add HTML under `src/main/resources/templates/email/<name>-mail-template.html`.
 5. Wire send method on `MailService` / `MailServiceImpl` (catch `MessagingException`, log, do not rethrow).
-6. If mail is triggered from JPA lifecycle: keep `UserEntityListener` **sync**; put `@Async` on a Spring bean like `UserMailDispatcher`. Hibernate does not invoke Spring proxies on entity-listener methods.
+6. Trigger it with an event record (like `user.event.WelcomeMailEvent`) published from the entity listener or service. Handle it in `UserMailDispatcher` with `@Async` + `@TransactionalEventListener(phase = AFTER_COMMIT, fallbackExecution = true)`. Keep `UserEntityListener` **sync** — Hibernate does not invoke Spring proxies on entity-listener methods.
 
 ## Do not
 

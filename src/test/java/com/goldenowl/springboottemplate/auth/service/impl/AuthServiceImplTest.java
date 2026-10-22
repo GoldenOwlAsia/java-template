@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -19,6 +20,7 @@ import com.goldenowl.springboottemplate.app.exception.LoginNotValidException;
 import com.goldenowl.springboottemplate.app.exception.ResourceAlreadyExistsException;
 import com.goldenowl.springboottemplate.app.exception.ResourceNotFoundException;
 import com.goldenowl.springboottemplate.app.exception.SignUpNotValidException;
+import com.goldenowl.springboottemplate.app.exception.TooManyRequestsException;
 import com.goldenowl.springboottemplate.auth.dto.LoginRequestDTO;
 import com.goldenowl.springboottemplate.auth.dto.LoginResponseDTO;
 import com.goldenowl.springboottemplate.auth.dto.RegistrationDTO;
@@ -26,12 +28,13 @@ import com.goldenowl.springboottemplate.auth.dto.TokenResponseDTO;
 import com.goldenowl.springboottemplate.auth.entity.RoleEntity;
 import com.goldenowl.springboottemplate.auth.mapper.AuthMapper;
 import com.goldenowl.springboottemplate.auth.properties.JwtProperties;
+import com.goldenowl.springboottemplate.auth.service.AuthRateLimiter;
 import com.goldenowl.springboottemplate.auth.service.JwtService;
 import com.goldenowl.springboottemplate.auth.service.RoleService;
 import com.goldenowl.springboottemplate.auth.service.TokenBlacklistService;
-import com.goldenowl.springboottemplate.email.service.MailService;
 import com.goldenowl.springboottemplate.user.entity.UserEntity;
 import com.goldenowl.springboottemplate.user.enumeration.UserStatus;
+import com.goldenowl.springboottemplate.user.event.WelcomeMailEvent;
 import com.goldenowl.springboottemplate.user.repository.UserRepository;
 import com.goldenowl.springboottemplate.user.service.UserService;
 import java.time.Duration;
@@ -47,10 +50,13 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 @ExtendWith(MockitoExtension.class)
 class AuthServiceImplTest {
+
+  private static final String IP = "203.0.113.7";
 
   @Mock private AuthMapper authMapper;
 
@@ -68,7 +74,9 @@ class AuthServiceImplTest {
 
   @Mock private TokenBlacklistService tokenBlacklistService;
 
-  @Mock private MailService mailService;
+  @Mock private AuthRateLimiter authRateLimiter;
+
+  @Mock private ApplicationEventPublisher eventPublisher;
 
   @InjectMocks private AuthServiceImpl authService;
 
@@ -100,11 +108,34 @@ class AuthServiceImplTest {
     when(jwtService.generateToken(activeUser, Duration.ofMinutes(15))).thenReturn("access");
     when(jwtService.generateRefreshToken(activeUser, Duration.ofDays(7))).thenReturn("refresh");
 
-    LoginResponseDTO response = authService.login(loginRequest("admin", "secret"));
+    LoginResponseDTO response = authService.login(loginRequest("admin", "secret"), IP);
 
     assertEquals("admin", response.getUsername());
     assertEquals("access", response.getToken());
     assertEquals("refresh", response.getRefreshToken());
+  }
+
+  @Test
+  void login_resetsAttemptCounterOnSuccess() {
+    when(userService.getUserByUsername(anyString())).thenReturn(activeUser);
+    when(passwordEncoder.matches("secret", "encoded")).thenReturn(true);
+    when(authMapper.mapToLoginResponseDTO(activeUser)).thenReturn(new LoginResponseDTO());
+
+    authService.login(loginRequest("Admin", "secret"), IP);
+
+    verify(authRateLimiter).recordLoginSuccess("Admin", IP);
+  }
+
+  @Test
+  void login_rejectsWhenTooManyAttempts() {
+    doThrow(new TooManyRequestsException("slow down", Duration.ofMinutes(5)))
+        .when(authRateLimiter)
+        .checkLogin("admin", IP);
+
+    assertThrows(
+        TooManyRequestsException.class,
+        () -> authService.login(loginRequest("admin", "secret"), IP));
+    verifyNoInteractions(userService, passwordEncoder, jwtService);
   }
 
   @Test
@@ -113,8 +144,10 @@ class AuthServiceImplTest {
         .thenThrow(new ResourceNotFoundException("User not found"));
 
     assertThrows(
-        LoginNotValidException.class, () -> authService.login(loginRequest("missing", "secret")));
+        LoginNotValidException.class,
+        () -> authService.login(loginRequest("missing", "secret"), IP));
     verifyNoInteractions(passwordEncoder, jwtService);
+    verify(authRateLimiter).recordLoginFailure("missing", IP);
   }
 
   @Test
@@ -123,7 +156,7 @@ class AuthServiceImplTest {
     when(userService.getUserByUsername("admin")).thenReturn(activeUser);
 
     assertThrows(
-        LoginNotValidException.class, () -> authService.login(loginRequest("admin", "secret")));
+        LoginNotValidException.class, () -> authService.login(loginRequest("admin", "secret"), IP));
   }
 
   @Test
@@ -132,7 +165,7 @@ class AuthServiceImplTest {
     when(userService.getUserByUsername("admin")).thenReturn(activeUser);
 
     assertThrows(
-        LoginNotValidException.class, () -> authService.login(loginRequest("admin", "secret")));
+        LoginNotValidException.class, () -> authService.login(loginRequest("admin", "secret"), IP));
   }
 
   @Test
@@ -141,15 +174,55 @@ class AuthServiceImplTest {
     when(passwordEncoder.matches("wrong", "encoded")).thenReturn(false);
 
     assertThrows(
-        LoginNotValidException.class, () -> authService.login(loginRequest("admin", "wrong")));
+        LoginNotValidException.class, () -> authService.login(loginRequest("admin", "wrong"), IP));
+    verify(authRateLimiter).recordLoginFailure("admin", IP);
+    verify(authRateLimiter, never()).recordLoginSuccess(anyString(), anyString());
   }
 
   @Test
   void logout_blacklistsAccessAndRefreshTokens() {
+    when(jwtService.validateToken("refresh")).thenReturn(true);
+    when(jwtService.isRefreshToken("refresh")).thenReturn(true);
+    when(jwtService.validateToken("access")).thenReturn(true);
+    when(jwtService.extractUsername("access")).thenReturn("admin");
+    when(jwtService.extractUsername("refresh")).thenReturn("admin");
+
     authService.logout("access", "refresh");
 
     verify(tokenBlacklistService).blacklistAccessToken("access");
     verify(tokenBlacklistService).blacklistRefreshToken("refresh");
+  }
+
+  @Test
+  void logout_allowsExpiredAccessToken() {
+    when(jwtService.validateToken("refresh")).thenReturn(true);
+    when(jwtService.isRefreshToken("refresh")).thenReturn(true);
+    when(jwtService.validateToken("expired-access")).thenReturn(false);
+
+    authService.logout("expired-access", "refresh");
+
+    verify(tokenBlacklistService).blacklistRefreshToken("refresh");
+  }
+
+  @Test
+  void logout_rejectsInvalidRefreshToken() {
+    when(jwtService.validateToken("access")).thenReturn(true);
+    when(jwtService.isRefreshToken("access")).thenReturn(false);
+
+    assertThrows(InvalidTokenException.class, () -> authService.logout("access", "access"));
+    verifyNoInteractions(tokenBlacklistService);
+  }
+
+  @Test
+  void logout_rejectsTokensOfDifferentUsers() {
+    when(jwtService.validateToken("refresh")).thenReturn(true);
+    when(jwtService.isRefreshToken("refresh")).thenReturn(true);
+    when(jwtService.validateToken("access")).thenReturn(true);
+    when(jwtService.extractUsername("access")).thenReturn("alice");
+    when(jwtService.extractUsername("refresh")).thenReturn("bob");
+
+    assertThrows(InvalidTokenException.class, () -> authService.logout("access", "refresh"));
+    verifyNoInteractions(tokenBlacklistService);
   }
 
   @Test
@@ -219,7 +292,7 @@ class AuthServiceImplTest {
     RegistrationDTO dto = registration("bob", "bob@example.com");
     when(userRepository.existsByUsername("bob")).thenReturn(true);
 
-    assertThrows(ResourceAlreadyExistsException.class, () -> authService.signup(dto));
+    assertThrows(ResourceAlreadyExistsException.class, () -> authService.signup(dto, IP));
     verify(userRepository, never()).save(any());
   }
 
@@ -227,9 +300,9 @@ class AuthServiceImplTest {
   void signup_rejectsExistingEmail() {
     RegistrationDTO dto = registration("bob", "bob@example.com");
     when(userRepository.existsByUsername("bob")).thenReturn(false);
-    when(userRepository.existsByEmail("bob@example.com")).thenReturn(true);
+    when(userRepository.existsByEmailIgnoreCase("bob@example.com")).thenReturn(true);
 
-    assertThrows(ResourceAlreadyExistsException.class, () -> authService.signup(dto));
+    assertThrows(ResourceAlreadyExistsException.class, () -> authService.signup(dto, IP));
     verify(userRepository, never()).save(any());
   }
 
@@ -238,19 +311,30 @@ class AuthServiceImplTest {
     RegistrationDTO dto = registration("bob", "bob@example.com");
     UserEntity mapped = new UserEntity();
     when(userRepository.existsByUsername("bob")).thenReturn(false);
-    when(userRepository.existsByEmail("bob@example.com")).thenReturn(false);
+    when(userRepository.existsByEmailIgnoreCase("bob@example.com")).thenReturn(false);
     when(authMapper.mapToEntity(eq(dto), any(UserEntity.class))).thenReturn(mapped);
     when(passwordEncoder.encode("Password1")).thenReturn("encoded-pass");
 
-    authService.signup(dto);
+    authService.signup(dto, IP);
 
     ArgumentCaptor<UserEntity> captor = ArgumentCaptor.forClass(UserEntity.class);
     verify(userRepository).save(captor.capture());
     UserEntity saved = captor.getValue();
     assertEquals(UserStatus.PENDING, saved.getStatus());
     assertEquals("encoded-pass", saved.getPassword());
+    assertEquals("bob@example.com", saved.getEmail());
     assertNotNull(saved.getCurrentVerificationToken());
     assertNotNull(saved.getExpiredVerificationTokenDate());
+  }
+
+  @Test
+  void signup_normalizesEmailBeforeDuplicateCheck() {
+    RegistrationDTO dto = registration("bob", " Bob@Example.COM ");
+    when(userRepository.existsByUsername("bob")).thenReturn(false);
+    when(userRepository.existsByEmailIgnoreCase("bob@example.com")).thenReturn(true);
+
+    assertThrows(ResourceAlreadyExistsException.class, () -> authService.signup(dto, IP));
+    verify(userRepository).existsByEmailIgnoreCase("bob@example.com");
   }
 
   @Test
@@ -297,25 +381,18 @@ class AuthServiceImplTest {
     assertNull(pending.getExpiredVerificationTokenDate());
     assertTrue(pending.getRoles().contains(userRole));
     verify(userRepository).save(pending);
-    verify(mailService).sendCompleteUserMail(any());
+    verify(eventPublisher).publishEvent(any(WelcomeMailEvent.class));
   }
 
   @Test
-  void verifyUserRegistration_keepsActivationWhenWelcomeMailFails() {
-    UserEntity pending = pendingUser(LocalDateTime.now().plusMinutes(10));
-    pending.setRoles(new HashSet<>());
-    RoleEntity userRole = new RoleEntity();
-    userRole.setName("USER");
+  void refreshUserVerification_rejectsWhenTooManyRequests() {
+    doThrow(new TooManyRequestsException("slow down", Duration.ofMinutes(5)))
+        .when(authRateLimiter)
+        .acquireVerificationResend("bob", IP);
 
-    when(userRepository.findByCurrentVerificationTokenAndStatus("token", UserStatus.PENDING))
-        .thenReturn(Optional.of(pending));
-    when(roleService.getRoleByName("USER")).thenReturn(userRole);
-    doThrow(new RuntimeException("smtp down")).when(mailService).sendCompleteUserMail(any());
-
-    authService.verifyUserRegistration("token");
-
-    assertEquals(UserStatus.ACTIVE, pending.getStatus());
-    verify(userRepository).save(pending);
+    assertThrows(
+        TooManyRequestsException.class, () -> authService.refreshUserVerification("bob", IP));
+    verifyNoInteractions(userRepository);
   }
 
   @Test
@@ -323,7 +400,7 @@ class AuthServiceImplTest {
     when(userRepository.findByUsernameAndStatusIn("ghost", List.of(UserStatus.PENDING)))
         .thenReturn(Optional.empty());
 
-    authService.refreshUserVerification("ghost");
+    authService.refreshUserVerification("ghost", IP);
 
     verify(userRepository, never()).save(any());
   }
@@ -335,7 +412,7 @@ class AuthServiceImplTest {
     when(userRepository.findByUsernameAndStatusIn("bob", List.of(UserStatus.PENDING)))
         .thenReturn(Optional.of(pending));
 
-    authService.refreshUserVerification("bob");
+    authService.refreshUserVerification("bob", IP);
 
     verify(userRepository, never()).save(any());
     assertEquals("existing", pending.getCurrentVerificationToken());
@@ -348,7 +425,7 @@ class AuthServiceImplTest {
     when(userRepository.findByUsernameAndStatusIn("bob", List.of(UserStatus.PENDING)))
         .thenReturn(Optional.of(pending));
 
-    authService.refreshUserVerification("bob");
+    authService.refreshUserVerification("bob", IP);
 
     verify(userRepository).save(pending);
     assertNotNull(pending.getCurrentVerificationToken());

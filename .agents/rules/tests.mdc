@@ -22,7 +22,7 @@ alwaysApply: false
 ## After changing auth / JWT / blacklist / cache
 
 ```bash
-./mvnw -Dtest=TokenBlacklistServiceImplTest,AuthServiceImplTest,JwtServiceImplTest,JwtBlacklistFilterTest test
+./mvnw -Dtest=TokenBlacklistServiceImplTest,AuthServiceImplTest,JwtServiceImplTest,JwtBlacklistFilterTest,JwtConfigTest,CustomOAuth2UserServiceTest test
 ```
 
 Broader safety net: `./mvnw test` (Spotless check runs on `validate`). CI / pre-merge: `./mvnw verify` (tests + Boot jar).

@@ -7,6 +7,7 @@ import com.goldenowl.springboottemplate.auth.dto.RefreshTokenDTO;
 import com.goldenowl.springboottemplate.auth.dto.RegistrationDTO;
 import com.goldenowl.springboottemplate.auth.dto.TokenResponseDTO;
 import com.goldenowl.springboottemplate.auth.service.AuthService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -29,8 +30,9 @@ class AuthController {
 
   @PostMapping("/login")
   @ResponseStatus(HttpStatus.OK)
-  LoginResponseDTO login(@Valid @RequestBody LoginRequestDTO loginRequestDTO) {
-    return authService.login(loginRequestDTO);
+  LoginResponseDTO login(
+      @Valid @RequestBody LoginRequestDTO loginRequestDTO, HttpServletRequest request) {
+    return authService.login(loginRequestDTO, request.getRemoteAddr());
   }
 
   @PostMapping("/logout")
@@ -52,8 +54,8 @@ class AuthController {
 
   @PostMapping("/sign-up")
   @ResponseStatus(HttpStatus.OK)
-  void signUp(@Valid @RequestBody RegistrationDTO registrationDTO) {
-    authService.signup(registrationDTO);
+  void signUp(@Valid @RequestBody RegistrationDTO registrationDTO, HttpServletRequest request) {
+    authService.signup(registrationDTO, request.getRemoteAddr());
   }
 
   @PostMapping("/verification/{userVerifyToken}")
@@ -64,7 +66,8 @@ class AuthController {
 
   @PostMapping("/refresh-user-verification")
   @ResponseStatus(HttpStatus.OK)
-  void refreshUserVerification(@RequestParam("username") String username) {
-    authService.refreshUserVerification(username);
+  void refreshUserVerification(
+      @RequestParam("username") String username, HttpServletRequest request) {
+    authService.refreshUserVerification(username, request.getRemoteAddr());
   }
 }

@@ -1,6 +1,7 @@
 package com.goldenowl.springboottemplate.auth.config;
 
 import com.goldenowl.springboottemplate.app.constant.ProfileConstant;
+import com.goldenowl.springboottemplate.auth.constant.JwtClaimConstant;
 import com.goldenowl.springboottemplate.auth.filter.JwtBlacklistFilter;
 import com.goldenowl.springboottemplate.auth.handler.CustomAuthenticationFailureHandler;
 import com.goldenowl.springboottemplate.auth.handler.OAuth2LoginSuccessHandler;
@@ -8,7 +9,6 @@ import com.goldenowl.springboottemplate.auth.service.CustomOAuth2UserService;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Optional;
-import javax.crypto.SecretKey;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -22,7 +22,6 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
@@ -39,7 +38,7 @@ public class SecurityConfig {
 
   private final CustomAuthenticationFailureHandler customAuthenticationFailureHandler;
 
-  private final SecretKey jwtSecretKey;
+  private final JwtDecoder jwtDecoder;
 
   private final JwtBlacklistFilter jwtBlacklistFilter;
 
@@ -74,7 +73,7 @@ public class SecurityConfig {
                 oauth2.jwt(
                     jwtConfigurer ->
                         jwtConfigurer
-                            .decoder(customJwtDecoder())
+                            .decoder(jwtDecoder)
                             .jwtAuthenticationConverter(jwtAuthenticationConverter())))
         .oauth2Login(
             oauth2 ->
@@ -86,16 +85,11 @@ public class SecurityConfig {
   }
 
   @Bean
-  public JwtDecoder customJwtDecoder() {
-    return NimbusJwtDecoder.withSecretKey(jwtSecretKey).build();
-  }
-
-  @Bean
   public JwtAuthenticationConverter jwtAuthenticationConverter() {
     JwtGrantedAuthoritiesConverter grantedAuthoritiesConverter =
         new JwtGrantedAuthoritiesConverter();
     grantedAuthoritiesConverter.setAuthorityPrefix("ROLE_");
-    grantedAuthoritiesConverter.setAuthoritiesClaimName("roles");
+    grantedAuthoritiesConverter.setAuthoritiesClaimName(JwtClaimConstant.ROLES);
 
     JwtAuthenticationConverter authConverter = new JwtAuthenticationConverter();
     authConverter.setJwtGrantedAuthoritiesConverter(
@@ -103,7 +97,7 @@ public class SecurityConfig {
           Collection<GrantedAuthority> authorities =
               new ArrayList<>(grantedAuthoritiesConverter.convert(jwt));
 
-          Optional.ofNullable(jwt.getClaimAsStringList("permissions"))
+          Optional.ofNullable(jwt.getClaimAsStringList(JwtClaimConstant.PERMISSIONS))
               .ifPresent(
                   permissions ->
                       permissions.forEach(p -> authorities.add(new SimpleGrantedAuthority(p))));

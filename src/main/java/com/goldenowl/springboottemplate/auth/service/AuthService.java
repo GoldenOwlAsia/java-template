@@ -7,7 +7,7 @@ import com.goldenowl.springboottemplate.auth.dto.TokenResponseDTO;
 
 public interface AuthService {
 
-  LoginResponseDTO login(LoginRequestDTO loginRequestDTO);
+  LoginResponseDTO login(LoginRequestDTO loginRequestDTO, String clientIp);
 
   void logout(String accessToken, String refreshToken);
 
@@ -15,9 +15,9 @@ public interface AuthService {
 
   LoginResponseDTO getLoginResponseWithAssignedTokens(String username);
 
-  void signup(RegistrationDTO registrationDTO);
+  void signup(RegistrationDTO registrationDTO, String clientIp);
 
   void verifyUserRegistration(String token);
 
-  void refreshUserVerification(String username);
+  void refreshUserVerification(String username, String clientIp);
 }

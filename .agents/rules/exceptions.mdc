@@ -9,7 +9,7 @@ alwaysApply: false
 
 # Exceptions
 
-Throw existing `app.exception.*` types. Map via `GlobalExceptionHandler` only. Body: `ErrorResponseDTO` (`status`, `message`, `path`, optional `errors`).
+Throw existing `app.exception.*` types. Map via `GlobalExceptionHandler` only (it `extends ResponseEntityExceptionHandler`). Body: `ErrorResponseDTO` (`status`, `message`, `path`, optional `errors`).
 
 ## Status map
 
@@ -20,8 +20,11 @@ Throw existing `app.exception.*` types. Map via `GlobalExceptionHandler` only. B
 | `HttpMessageNotReadableException` | 400 (`"Malformed request body"`) |
 | `ResourceNotFoundException` | 404 — ctor `("Article", "id", id)` |
 | `ResourceAlreadyExistsException` | 409 |
+| `DataIntegrityViolationException`, `OptimisticLockingFailureException` | 409 (generic message, no SQL details) |
+| `TooManyRequestsException` | 429 |
 | `BlacklistedTokenException` | 401 |
 | `AccessDeniedException` / `AuthorizationDeniedException` | 403 (`"Access denied"`) |
+| Other Spring MVC exceptions (missing param, type mismatch, unknown route, wrong method, `ResponseStatusException`, …) | Their own 4xx via `handleExceptionInternal`, body still `ErrorResponseDTO` |
 | Unhandled | 500 — `Exception.class` catch-all in the same class (most-specific handler still wins). Prod body is `"Internal server error"`; other profiles use `ex.getMessage()` |
 
 Do **not** add a second `@RestControllerAdvice` for 500. Two advice beans + `Exception.class` can steal 4xx mappings (Spring picks the first advice that matches, not the most specific across beans).
@@ -29,5 +32,6 @@ Do **not** add a second `@RestControllerAdvice` for 500. Two advice beans + `Exc
 ## Rules
 
 - Prefer reuse over new exception classes.
+- For Spring MVC exceptions, override the `ResponseEntityExceptionHandler` method (e.g. `handleMethodArgumentNotValid`). Adding `@ExceptionHandler` for a type it already handles fails at startup (ambiguous mapping).
 - Do not return ad-hoc `Map` error bodies from controllers.
 - `ExceptionHandlerUtils` already logs errors — do not double-log the same failure in every catch unless adding context.

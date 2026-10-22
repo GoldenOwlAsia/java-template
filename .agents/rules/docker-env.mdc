@@ -28,6 +28,7 @@ docker compose up --build                        # includes app-api (default pro
 
 - Copy `.env.example` → `.env`; **never commit** `.env`.
 - `JWT_SECRET_KEY` ≥ 32 chars; **required** on `prod` (no default in `application-prod.yml`).
+- `prod` also has no defaults for `DATABASE_*`, `GOOGLE_CLIENT_*`, `MAIL_*` — an unset var fails startup. Do not add fallbacks there.
 - `CORS_ALLOWED_ORIGINS` is comma-separated. Local yml defaults to `localhost:3000` and `:5173`; **prod is empty** unless the env var is set.
 - Compose `app-api` uses `SPRING_PROFILES_ACTIVE` default **prod**; override with `dev` only for debugging.
 - Keep mail + redis actuator health disabled (availability over infra probes).

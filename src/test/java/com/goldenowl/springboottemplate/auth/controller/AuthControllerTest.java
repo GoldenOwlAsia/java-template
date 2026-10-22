@@ -1,6 +1,7 @@
 package com.goldenowl.springboottemplate.auth.controller;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -50,7 +51,7 @@ class AuthControllerTest {
     response.setUsername("admin");
     response.setToken("access");
     response.setRefreshToken("refresh");
-    when(authService.login(any(LoginRequestDTO.class))).thenReturn(response);
+    when(authService.login(any(LoginRequestDTO.class), eq("127.0.0.1"))).thenReturn(response);
 
     mockMvc
         .perform(
@@ -64,7 +65,7 @@ class AuthControllerTest {
         .andExpect(jsonPath("$.username").value("admin"))
         .andExpect(jsonPath("$.token").value("access"));
 
-    verify(authService).login(any(LoginRequestDTO.class));
+    verify(authService).login(any(LoginRequestDTO.class), eq("127.0.0.1"));
   }
 
   @Test
@@ -142,7 +143,7 @@ class AuthControllerTest {
                 .content(jsonMapper.writeValueAsString(validRegistration())))
         .andExpect(status().isOk());
 
-    verify(authService).signup(any(RegistrationDTO.class));
+    verify(authService).signup(any(RegistrationDTO.class), eq("127.0.0.1"));
   }
 
   @Test
@@ -158,7 +159,7 @@ class AuthControllerTest {
         .perform(post(BASE + "/refresh-user-verification").param("username", "bob"))
         .andExpect(status().isOk());
 
-    verify(authService).refreshUserVerification("bob");
+    verify(authService).refreshUserVerification("bob", "127.0.0.1");
   }
 
   private static RegistrationDTO validRegistration() {

@@ -17,12 +17,14 @@ alwaysApply: false
 |---------|-----------|--------|
 | App cache (e.g. articles) | Spring Cache + `RedisCacheConfig` | Per-cache TTL in `CacheConstant` |
 | Token blacklist / refresh consume | `StringRedisTemplate` | Keyed by JWT **`jti`** |
+| Rate limit (login, sign-up, verification resend) | `AuthRateLimiter` (policy) → `RateLimitService` → `RedisRateLimitService` (SET NX + TTL, then `INCR`) | Keys `auth:ratelimit:*`; fail-open; test profile uses `InMemoryRateLimitService` |
 
 Never store blacklist entries in `CacheManager` (no per-key TTL / wrong semantics).
 
 ## JWT
 
-- Access + refresh tokens include **`jti`** (`JwtServiceImpl`).
+- Access + refresh tokens include **`jti`** and `token_type` (`JwtServiceImpl`). Claim names/values live in `auth.constant.JwtClaimConstant` — never inline the strings.
+- Both share one key, so the Bearer `JwtDecoder` (`JwtConfig`) must reject anything but `token_type=access`. Do not drop that validator.
 - Redis keys: `auth:blacklist:access:{jti}`, `auth:blacklist:refresh:{jti}`.
 - TTL = time until JWT `exp` (not a fixed 5 minutes).
 
@@ -34,7 +36,7 @@ Never store blacklist entries in `CacheManager` (no per-key TTL / wrong semantic
 
 ## Logout / filter
 
-- Logout blacklists access + refresh via `blacklist*`.
+- Logout requires a valid refresh token; a still-valid access token must have the same subject. Then it blacklists both via `blacklist*`.
 - `JwtBlacklistFilter` runs **before** `BearerTokenAuthenticationFilter` and checks access `jti`.
 
 ## Resilience (intentional)
@@ -47,6 +49,18 @@ Never store blacklist entries in `CacheManager` (no per-key TTL / wrong semantic
 
 - Prod/dev: `TokenBlacklistServiceImpl` `@Profile("!test")`.
 - Test: `InMemoryTokenBlacklistService` `@Profile("test")` + Redis autoconfig excluded.
+
+## Rate limiting
+
+- Policy and limits live only in `AuthRateLimiter`; services call it with the client IP from the controller (`request.getRemoteAddr()`).
+- Login counts **failures only**, keyed by `username + IP` (5 / 15 min), plus a per-IP cap (20 / 15 min). Success resets only the user+IP bucket. Do not key login lockout on username alone — anyone could lock a user out.
+- 429 carries `Retry-After` (seconds left in the window).
+- `server.forward-headers-strategy: native` makes the remote address the real client behind internal proxies. Do not switch to `framework` (it trusts any `X-Forwarded-For`).
+
+## OAuth2 linking
+
+- `CustomOAuth2UserService` requires a verified email (`email_verified`).
+- Linking to a `PENDING` account resets its password and verification token (blocks pre-registration takeover).
 
 ## Do not
 

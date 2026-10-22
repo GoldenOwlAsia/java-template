@@ -1,5 +1,6 @@
 package com.goldenowl.springboottemplate.auth.service.impl;
 
+import com.goldenowl.springboottemplate.auth.constant.JwtClaimConstant;
 import com.goldenowl.springboottemplate.auth.entity.PermissionEntity;
 import com.goldenowl.springboottemplate.auth.entity.RoleEntity;
 import com.goldenowl.springboottemplate.auth.service.JwtService;
@@ -19,7 +20,8 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 class JwtServiceImpl implements JwtService {
 
-  private static final String REFRESH_TOKEN_TYPE = "refresh";
+  // Pinned: jjwt would otherwise pick HS384/HS512 from the key length, which the
+  // resource-server decoder (JwtConfig, HS256) rejects.
 
   private final SecretKey jwtSecretKey;
 
@@ -29,12 +31,12 @@ class JwtServiceImpl implements JwtService {
     return Jwts.builder()
         .id(UUID.randomUUID().toString())
         .subject(user.getUsername())
-        .claim("roles", getRoles(user))
-        .claim("permissions", getPermissions(user))
-        .claim("token_type", "access")
+        .claim(JwtClaimConstant.ROLES, getRoles(user))
+        .claim(JwtClaimConstant.PERMISSIONS, getPermissions(user))
+        .claim(JwtClaimConstant.TOKEN_TYPE, JwtClaimConstant.ACCESS_TOKEN)
         .issuedAt(Date.from(now))
         .expiration(Date.from(now.plus(expiry)))
-        .signWith(jwtSecretKey)
+        .signWith(jwtSecretKey, Jwts.SIG.HS256)
         .compact();
   }
 
@@ -44,10 +46,10 @@ class JwtServiceImpl implements JwtService {
     return Jwts.builder()
         .id(UUID.randomUUID().toString())
         .subject(user.getUsername())
-        .claim("token_type", REFRESH_TOKEN_TYPE)
+        .claim(JwtClaimConstant.TOKEN_TYPE, JwtClaimConstant.REFRESH_TOKEN)
         .issuedAt(Date.from(now))
         .expiration(Date.from(now.plus(expiry)))
-        .signWith(jwtSecretKey)
+        .signWith(jwtSecretKey, Jwts.SIG.HS256)
         .compact();
   }
 
@@ -64,7 +66,8 @@ class JwtServiceImpl implements JwtService {
   @Override
   public boolean isRefreshToken(String token) {
     try {
-      return REFRESH_TOKEN_TYPE.equals(parseClaims(token).get("token_type", String.class));
+      return JwtClaimConstant.REFRESH_TOKEN.equals(
+          parseClaims(token).get(JwtClaimConstant.TOKEN_TYPE, String.class));
     } catch (Exception e) {
       return false;
     }

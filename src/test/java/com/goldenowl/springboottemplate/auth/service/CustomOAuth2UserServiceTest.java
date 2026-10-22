@@ -2,11 +2,14 @@ package com.goldenowl.springboottemplate.auth.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.goldenowl.springboottemplate.auth.entity.CustomOAuth2User;
@@ -15,6 +18,7 @@ import com.goldenowl.springboottemplate.user.entity.UserEntity;
 import com.goldenowl.springboottemplate.user.enumeration.UserStatus;
 import com.goldenowl.springboottemplate.user.repository.UserRepository;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -33,6 +37,7 @@ import org.springframework.security.oauth2.client.userinfo.DefaultOAuth2UserServ
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserRequest;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.OAuth2AccessToken;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.user.DefaultOAuth2User;
 import org.springframework.security.oauth2.core.user.OAuth2User;
 
@@ -73,7 +78,15 @@ class CustomOAuth2UserServiceTest {
     oauth2User =
         new DefaultOAuth2User(
             List.of(),
-            Map.of("sub", "subject-1", "email", "alice@example.com", "name", "Alice"),
+            Map.of(
+                "sub",
+                "subject-1",
+                "email",
+                "alice@example.com",
+                "email_verified",
+                true,
+                "name",
+                "Alice"),
             "sub");
   }
 
@@ -84,7 +97,8 @@ class CustomOAuth2UserServiceTest {
 
     withMockedDelegate(
         service -> {
-          when(userRepository.findByEmail("alice@example.com")).thenReturn(Optional.empty());
+          when(userRepository.findByEmailIgnoreCase("alice@example.com"))
+              .thenReturn(Optional.empty());
           when(roleService.getRoleByName("USER")).thenReturn(role);
           when(passwordEncoder.encode(anyString())).thenReturn("encoded");
           when(userRepository.save(any(UserEntity.class)))
@@ -105,28 +119,65 @@ class CustomOAuth2UserServiceTest {
   }
 
   @Test
-  void loadUser_activatesExistingPendingUserAndUpdatesOauthId() {
+  void loadUser_claimsPendingUserAndDropsSquatterCredentials() {
+    RoleEntity role = new RoleEntity();
+    role.setName("USER");
     UserEntity existing =
         UserEntity.builder()
-            .username("alice@example.com")
+            .username("squatter")
             .email("alice@example.com")
-            .name("Alice")
+            .name("Squatter")
+            .password("attacker-password-hash")
             .status(UserStatus.PENDING)
+            .currentVerificationToken("verify-token")
+            .expiredVerificationTokenDate(LocalDateTime.now().plusMinutes(5))
             .oauthId(null)
             .build();
 
     withMockedDelegate(
         service -> {
-          when(userRepository.findByEmail("alice@example.com")).thenReturn(Optional.of(existing));
+          when(userRepository.findByEmailIgnoreCase("alice@example.com"))
+              .thenReturn(Optional.of(existing));
+          when(roleService.getRoleByName("USER")).thenReturn(role);
+          when(passwordEncoder.encode(anyString())).thenReturn("random-password-hash");
           when(userRepository.save(existing)).thenReturn(existing);
 
-          OAuth2User result = service.loadUser(userRequest);
+          service.loadUser(userRequest);
 
-          assertEquals("alice@example.com", result.getName());
           assertEquals(UserStatus.ACTIVE, existing.getStatus());
           assertEquals("google:subject-1", existing.getOauthId());
+          assertEquals("random-password-hash", existing.getPassword());
+          assertNull(existing.getCurrentVerificationToken());
+          assertNull(existing.getExpiredVerificationTokenDate());
+          assertEquals(Set.of(role), existing.getRoles());
           verify(userRepository).save(existing);
-          verify(roleService, never()).getRoleByName(anyString());
+        });
+  }
+
+  @Test
+  void loadUser_rejectsUnverifiedEmail() {
+    oauth2User =
+        new DefaultOAuth2User(
+            List.of(),
+            Map.of("sub", "subject-1", "email", "alice@example.com", "email_verified", false),
+            "sub");
+
+    withMockedDelegate(
+        service -> {
+          assertThrows(OAuth2AuthenticationException.class, () -> service.loadUser(userRequest));
+          verifyNoInteractions(userRepository);
+        });
+  }
+
+  @Test
+  void loadUser_rejectsMissingEmail() {
+    oauth2User =
+        new DefaultOAuth2User(List.of(), Map.of("sub", "subject-1", "email_verified", true), "sub");
+
+    withMockedDelegate(
+        service -> {
+          assertThrows(OAuth2AuthenticationException.class, () -> service.loadUser(userRequest));
+          verifyNoInteractions(userRepository);
         });
   }
 
@@ -143,7 +194,8 @@ class CustomOAuth2UserServiceTest {
 
     withMockedDelegate(
         service -> {
-          when(userRepository.findByEmail("alice@example.com")).thenReturn(Optional.of(existing));
+          when(userRepository.findByEmailIgnoreCase("alice@example.com"))
+              .thenReturn(Optional.of(existing));
 
           service.loadUser(userRequest);
 

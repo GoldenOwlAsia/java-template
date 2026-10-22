@@ -8,21 +8,27 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.util.StringUtils;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 @RestControllerAdvice
 @RequiredArgsConstructor
-public class GlobalExceptionHandler {
+public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
   private static final String GENERIC_SERVER_ERROR = "Internal server error";
 
@@ -51,6 +57,31 @@ public class GlobalExceptionHandler {
     return ExceptionHandlerUtils.generateErrorResponse(ex, request, HttpStatus.CONFLICT);
   }
 
+  @ExceptionHandler({
+    DataIntegrityViolationException.class,
+    OptimisticLockingFailureException.class
+  })
+  ResponseEntity<ErrorResponseDTO> handleDataConflict(RuntimeException ex, WebRequest request) {
+    // Do not echo SQL/constraint details to clients.
+    return ExceptionHandlerUtils.generateErrorResponse(
+        ex,
+        "Request conflicts with the current state of the resource",
+        request,
+        HttpStatus.CONFLICT);
+  }
+
+  @ExceptionHandler(TooManyRequestsException.class)
+  ResponseEntity<ErrorResponseDTO> handleTooManyRequests(
+      TooManyRequestsException ex, WebRequest request) {
+    HttpHeaders headers = new HttpHeaders();
+    if (ex.getRetryAfter() != null) {
+      headers.set(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfter().toSeconds()));
+    }
+    return withHeaders(
+        ExceptionHandlerUtils.generateErrorResponse(ex, request, HttpStatus.TOO_MANY_REQUESTS),
+        headers);
+  }
+
   @ExceptionHandler(BlacklistedTokenException.class)
   ResponseEntity<ErrorResponseDTO> handleBlacklistedToken(
       BlacklistedTokenException ex, WebRequest request) {
@@ -63,20 +94,28 @@ public class GlobalExceptionHandler {
         ex, "Access denied", request, HttpStatus.FORBIDDEN);
   }
 
-  @ExceptionHandler(MethodArgumentNotValidException.class)
-  ResponseEntity<ErrorResponseDTO> handleMethodArgumentNotValid(
-      MethodArgumentNotValidException ex, WebRequest request) {
+  @Override
+  protected ResponseEntity<Object> handleMethodArgumentNotValid(
+      MethodArgumentNotValidException ex,
+      HttpHeaders headers,
+      HttpStatusCode status,
+      WebRequest request) {
     Map<String, String> errors = new HashMap<>();
     ex.getBindingResult()
         .getFieldErrors()
         .forEach(error -> errors.put(error.getField(), error.getDefaultMessage()));
-    return ExceptionHandlerUtils.generateErrorResponse(
-        ex, "Validation failed", request, HttpStatus.BAD_REQUEST, errors);
+    return withHeaders(
+        ExceptionHandlerUtils.generateErrorResponse(
+            ex, "Validation failed", request, HttpStatus.BAD_REQUEST, errors),
+        headers);
   }
 
-  @ExceptionHandler(HandlerMethodValidationException.class)
-  ResponseEntity<ErrorResponseDTO> handleHandlerMethodValidation(
-      HandlerMethodValidationException ex, WebRequest request) {
+  @Override
+  protected ResponseEntity<Object> handleHandlerMethodValidationException(
+      HandlerMethodValidationException ex,
+      HttpHeaders headers,
+      HttpStatusCode status,
+      WebRequest request) {
     Map<String, String> errors = new HashMap<>();
     ex.getParameterValidationResults()
         .forEach(
@@ -87,15 +126,42 @@ public class GlobalExceptionHandler {
                   .getResolvableErrors()
                   .forEach(error -> errors.put(key, error.getDefaultMessage()));
             });
-    return ExceptionHandlerUtils.generateErrorResponse(
-        ex, "Validation failed", request, HttpStatus.BAD_REQUEST, errors);
+    return withHeaders(
+        ExceptionHandlerUtils.generateErrorResponse(
+            ex, "Validation failed", request, HttpStatus.BAD_REQUEST, errors),
+        headers);
   }
 
-  @ExceptionHandler(HttpMessageNotReadableException.class)
-  ResponseEntity<ErrorResponseDTO> handleUnreadableMessage(
-      HttpMessageNotReadableException ex, WebRequest request) {
-    return ExceptionHandlerUtils.generateErrorResponse(
-        ex, "Malformed request body", request, HttpStatus.BAD_REQUEST);
+  @Override
+  protected ResponseEntity<Object> handleHttpMessageNotReadable(
+      HttpMessageNotReadableException ex,
+      HttpHeaders headers,
+      HttpStatusCode status,
+      WebRequest request) {
+    return withHeaders(
+        ExceptionHandlerUtils.generateErrorResponse(
+            ex, "Malformed request body", request, HttpStatus.BAD_REQUEST),
+        headers);
+  }
+
+  /**
+   * Every other Spring MVC exception (missing param, unknown route, wrong method, type mismatch,
+   * {@code ResponseStatusException}, …) keeps its own status but uses {@link ErrorResponseDTO}.
+   */
+  @Override
+  protected ResponseEntity<Object> handleExceptionInternal(
+      Exception ex,
+      Object body,
+      HttpHeaders headers,
+      HttpStatusCode statusCode,
+      WebRequest request) {
+    HttpStatus resolved = HttpStatus.resolve(statusCode.value());
+    HttpStatus status = resolved != null ? resolved : HttpStatus.INTERNAL_SERVER_ERROR;
+    String detail =
+        ex instanceof ErrorResponse errorResponse ? errorResponse.getBody().getDetail() : null;
+    String message = StringUtils.hasText(detail) ? detail : status.getReasonPhrase();
+    return withHeaders(
+        ExceptionHandlerUtils.generateErrorResponse(ex, message, request, status), headers);
   }
 
   @ExceptionHandler(Exception.class)
@@ -106,6 +172,12 @@ public class GlobalExceptionHandler {
             : ex.getMessage();
     return ExceptionHandlerUtils.generateErrorResponse(
         ex, message, request, HttpStatus.INTERNAL_SERVER_ERROR);
+  }
+
+  /** Same body and status, with the given headers (e.g. {@code Allow}, {@code Retry-After}). */
+  private static <T> ResponseEntity<T> withHeaders(
+      ResponseEntity<? extends T> response, HttpHeaders headers) {
+    return new ResponseEntity<>(response.getBody(), headers, response.getStatusCode());
   }
 
   private boolean hideExceptionMessage() {

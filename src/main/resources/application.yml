@@ -53,6 +53,9 @@ spring:
 
 server:
   port: ${PORT:8160}
+  # Trust X-Forwarded-For only from internal proxies (Tomcat RemoteIpValve), so
+  # request.getRemoteAddr() is the real client IP for rate limiting behind a proxy.
+  forward-headers-strategy: native
 
 management:
   endpoints:

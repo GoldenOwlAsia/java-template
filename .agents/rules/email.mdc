@@ -11,9 +11,11 @@ alwaysApply: false
 
 ## Flow
 
-Domain listener (JPA `@PostPersist` / `@PostUpdate`) → `UserMailDispatcher` (`@Async`) → `MailService` → `*MailHandler` extends `AbstractMailHandler` → Thymeleaf under `src/main/resources/templates/email/`.
+Domain listener (JPA `@PostPersist` / `@PostUpdate`) publishes `user.event.*MailEvent` → `UserMailDispatcher` (`@Async` + `@TransactionalEventListener(AFTER_COMMIT)`) → `MailService` → `*MailHandler` extends `AbstractMailHandler` → Thymeleaf under `src/main/resources/templates/email/`.
 
 Do **not** put `@Async` on the JPA entity listener methods — Hibernate does not call the Spring proxy. Keep `@Async` on `UserMailDispatcher` (a separate Spring bean).
+
+Services publish the same events (e.g. `WelcomeMailEvent` in `AuthServiceImpl`) instead of calling `MailService` inside a transaction, so a rollback sends no mail.
 
 ## Handlers
 

@@ -16,6 +16,7 @@ import io.jsonwebtoken.security.SignatureException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.Date;
 import java.util.Set;
 import javax.crypto.SecretKey;
@@ -29,6 +30,20 @@ class JwtServiceImplTest {
   private JwtServiceImpl jwtService;
 
   private UserEntity user;
+
+  @Test
+  void generateToken_signsWithHs256EvenForLongSecret() {
+    JwtServiceImpl longKeyService = new JwtServiceImpl(Keys.hmacShaKeyFor(new byte[64]));
+    UserEntity user = UserEntity.builder().username("bob").roles(Set.of()).build();
+
+    String token = longKeyService.generateToken(user, Duration.ofMinutes(5));
+
+    String header =
+        new String(
+            Base64.getUrlDecoder().decode(token.substring(0, token.indexOf('.'))),
+            StandardCharsets.UTF_8);
+    assertTrue(header.contains("\"HS256\""), header);
+  }
 
   @BeforeEach
   void setUp() {
