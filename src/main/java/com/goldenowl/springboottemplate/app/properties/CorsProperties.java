@@ -15,7 +15,7 @@ public class CorsProperties {
 
   private List<String> allowedHeaders = List.of("*");
 
-  private boolean allowCredentials = true;
+  private boolean allowCredentials = false;
 
   private long maxAge = 3600;
 }

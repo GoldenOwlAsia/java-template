@@ -12,6 +12,8 @@ public interface ArticleRepository extends JpaRepository<ArticleEntity, String> 
   @EntityGraph(attributePaths = {"author"})
   Page<ArticleEntity> findAll(Pageable pageable);
 
-  @EntityGraph(attributePaths = {"author", "author.roles", "author.roles.permissions"})
+  @EntityGraph(attributePaths = {"author"})
   Optional<ArticleEntity> findDetailedById(String id);
+
+  boolean existsByIdAndAuthorUsername(String id, String username);
 }

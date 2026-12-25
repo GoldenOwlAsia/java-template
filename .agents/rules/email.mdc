@@ -1,5 +1,5 @@
 ---
-description: Email / Thymeleaf mail handler conventions
+description: Email / Thymeleaf mail conventions
 globs:
   - "**/email/**/*.java"
   - "**/templates/email/**"
@@ -11,23 +11,24 @@ alwaysApply: false
 
 ## Flow
 
-Domain listener (JPA `@PostPersist` / `@PostUpdate`) publishes `user.event.*MailEvent` → `UserMailDispatcher` (`@Async` + `@TransactionalEventListener(AFTER_COMMIT)`) → `MailService` → `*MailHandler` extends `AbstractMailHandler` → Thymeleaf under `src/main/resources/templates/email/`.
+Service publishes `user.event.*MailEvent` inside its transaction → `UserMailDispatcher` (`@Async` + `@TransactionalEventListener(AFTER_COMMIT)`) → `MailService` → Thymeleaf template from `MailTemplate` under `src/main/resources/templates/email/`.
 
-Do **not** put `@Async` on the JPA entity listener methods — Hibernate does not call the Spring proxy. Keep `@Async` on `UserMailDispatcher` (a separate Spring bean).
+Publish events explicitly from the service method that intends the mail (see `AuthServiceImpl.signup`, `verifyUserRegistration`, `CustomOAuth2UserService`). Do **not** publish from JPA entity listeners — side effects must be visible in the service.
 
-Services publish the same events (e.g. `WelcomeMailEvent` in `AuthServiceImpl`) instead of calling `MailService` inside a transaction, so a rollback sends no mail.
+## Mail definitions
 
-## Handlers
-
-- Extend `AbstractMailHandler`; implement subject, template name, attribute map.
-- Template names like `verify-user-mail-template.html` (resolved via `EmailTemplateConfig` prefix `/templates/email/`).
+- One `MailTemplate` enum entry per mail: subject + template file name. No per-mail handler classes.
+- `MailServiceImpl` builds a Thymeleaf `Context` and calls its private `send(...)`.
 - Attribute keys from `AttributeConstant` — do not scatter magic strings.
-- Mail DTOs: Lombok `@Data` / `@Builder` (e.g. `VerifyUserMailDTO`).
+- Mail DTOs: `record` + Lombok `@Builder` (e.g. `VerifyUserMailDTO`).
+- Templates: inline CSS, web-safe fonts, no external `<link>`.
+- Dates are UTC `LocalDateTime`s: format with `#temporals.format(...)` and write `UTC` after them.
+- `goldenowl.mail.template-cache` (default `true`, `false` in dev) controls template caching.
 
 ## Reliability
 
-- `MailServiceImpl` **catches** `MessagingException`, logs `error`, does **not** rethrow — mail must not break signup/verify flows.
-- Listeners: `warn` on failure and continue (see `UserMailDispatcher`).
+- `MailServiceImpl` lets `MailException` propagate (`MessagingException` is wrapped in `MailPreparationException`).
+- `UserMailDispatcher` catches, logs `warn` and continues — mail never breaks signup/verify flows, and a rolled-back transaction sends nothing.
 
 ## Do not
 

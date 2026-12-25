@@ -8,18 +8,20 @@ alwaysApply: false
 
 - Lombok: `@RequiredArgsConstructor`, `@Slf4j`; constructor injection only.
 - Package-private `*ServiceImpl` / controllers when neighbors do the same.
-- `@Transactional` on service impls (class-level like existing code).
+- Service impls: class-level `@Transactional(readOnly = true)`; annotate writing methods with `@Transactional` (see `ArticleServiceImpl`).
 - DTOs at API boundary — never return entities from controllers.
 - Naming: `*DTO`, `*Entity`, `*Service`, `*ServiceImpl`, `*Repository`, `*Mapper`, `*Controller`.
 - Constants: `@UtilityClass`; use `ProfileConstant` / `CacheConstant` / `AttributeConstant`.
+- Time: inject `java.time.Clock` (bean in `GlobalConfig`); never call `now()` without it in services.
+- Environment-specific behaviour: a `goldenowl.*` property set per profile in `application-*.yml`, not `environment.acceptsProfiles(...)` in code. `@Profile` on beans is fine.
 - Comments only when intent is non-obvious. Spotless: `./mvnw spotless:apply`.
 
-## Validation (request DTOs)
+## DTOs
 
-- Write DTOs: class + `@NotBlank(message = "...")` (see `ArticleSaveDTO`).
-- Strong rules: `@NotEmpty` + `@Pattern(..., message = "...")` (see `RegistrationDTO`).
-- Tiny bodies may be `record` + `@NotBlank` (see `RefreshTokenDTO`).
+- Every DTO is a `record` (request, response, mail, error). Add Lombok `@Builder` only when many optional fields make the constructor unreadable (`ErrorResponseDTO`, mail DTOs).
+- Validation annotations go on record components: `@NotBlank(message = "...")` (see `ArticleSaveDTO`), `@NotEmpty` + `@Pattern(..., message = "...")` (see `RegistrationDTO`).
 - Prefer explicit `message=`; do not rely on default messages.
+- Never mutate a DTO after mapping: pass extra values as mapper parameters (see `AuthMapper.mapToLoginResponseDTO(user, token, refreshToken)`).
 
 ## MapStruct
 

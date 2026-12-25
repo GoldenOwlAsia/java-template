@@ -1,19 +1,20 @@
 package com.goldenowl.springboottemplate.email.service.impl;
 
 import com.goldenowl.springboottemplate.email.constant.AttributeConstant;
-import com.goldenowl.springboottemplate.email.dto.CompleteUserMailDTO;
+import com.goldenowl.springboottemplate.email.constant.MailTemplate;
 import com.goldenowl.springboottemplate.email.dto.VerifyUserMailDTO;
+import com.goldenowl.springboottemplate.email.dto.WelcomeMailDTO;
 import com.goldenowl.springboottemplate.email.service.MailService;
-import com.goldenowl.springboottemplate.email.template.AbstractMailHandler;
-import com.goldenowl.springboottemplate.email.template.CompleteUserMailHandler;
-import com.goldenowl.springboottemplate.email.template.VerifyUserMailHandler;
 import jakarta.mail.MessagingException;
-import java.util.HashMap;
-import java.util.Map;
+import jakarta.mail.internet.MimeMessage;
+import java.nio.charset.StandardCharsets;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.mail.MailPreparationException;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
+import org.thymeleaf.context.Context;
 import org.thymeleaf.spring6.SpringTemplateEngine;
 
 @Service
@@ -36,38 +37,41 @@ class MailServiceImpl implements MailService {
   }
 
   @Override
-  public void sendVerifyUserMail(VerifyUserMailDTO mailDTO) {
-    Map<String, Object> variables = new HashMap<>();
-    variables.put(AttributeConstant.NAME_ATTRIBUTE, mailDTO.getName());
-    variables.put(AttributeConstant.EMAIL_ATTRIBUTE, mailDTO.getEmail());
-    variables.put(AttributeConstant.VERIFY_TOKEN_ATTRIBUTE, mailDTO.getVerifyToken());
-    variables.put(AttributeConstant.EXPIRED_DATE_ATTRIBUTE, mailDTO.getExpiredDate());
-
-    AbstractMailHandler mailHandler =
-        new VerifyUserMailHandler(
-            mailSender, templateEngine, variables, senderMail, mailDTO.getEmail());
-    sendMail(mailHandler);
+  public void sendVerifyUserMail(VerifyUserMailDTO mail) {
+    Context context = new Context();
+    context.setVariable(AttributeConstant.NAME_ATTRIBUTE, mail.name());
+    context.setVariable(AttributeConstant.VERIFY_TOKEN_ATTRIBUTE, mail.verifyToken());
+    context.setVariable(AttributeConstant.EXPIRED_DATE_ATTRIBUTE, mail.expiredDate());
+    send(mail.email(), MailTemplate.VERIFY_USER, context);
   }
 
   @Override
-  public void sendCompleteUserMail(CompleteUserMailDTO mailDTO) {
-    Map<String, Object> variables = new HashMap<>();
-    variables.put(AttributeConstant.NAME_ATTRIBUTE, mailDTO.getName());
-    variables.put(AttributeConstant.EMAIL_ATTRIBUTE, mailDTO.getEmail());
-    variables.put(AttributeConstant.USERNAME_ATTRIBUTE, mailDTO.getUsername());
-    variables.put(AttributeConstant.CREATED_AT_ATTRIBUTE, mailDTO.getCreatedAt());
-
-    AbstractMailHandler mailHandler =
-        new CompleteUserMailHandler(
-            mailSender, templateEngine, variables, senderMail, mailDTO.getEmail());
-    sendMail(mailHandler);
+  public void sendWelcomeMail(WelcomeMailDTO mail) {
+    Context context = new Context();
+    context.setVariable(AttributeConstant.NAME_ATTRIBUTE, mail.name());
+    context.setVariable(AttributeConstant.EMAIL_ATTRIBUTE, mail.email());
+    context.setVariable(AttributeConstant.USERNAME_ATTRIBUTE, mail.username());
+    context.setVariable(AttributeConstant.CREATED_AT_ATTRIBUTE, mail.createdAt());
+    send(mail.email(), MailTemplate.WELCOME, context);
   }
 
-  private void sendMail(AbstractMailHandler mailHandler) {
+  /** Throws {@link org.springframework.mail.MailException}; callers decide whether to swallow. */
+  private void send(String recipient, MailTemplate template, Context context) {
+    MimeMessage message = mailSender.createMimeMessage();
     try {
-      mailHandler.send();
-    } catch (MessagingException e) {
-      log.error(e.toString(), e);
+      MimeMessageHelper helper =
+          new MimeMessageHelper(
+              message,
+              MimeMessageHelper.MULTIPART_MODE_MIXED_RELATED,
+              StandardCharsets.UTF_8.name());
+      helper.setFrom(senderMail);
+      helper.setTo(recipient);
+      helper.setSubject(template.getSubject());
+      helper.setText(templateEngine.process(template.getTemplateName(), context), true);
+    } catch (MessagingException ex) {
+      throw new MailPreparationException("Could not build " + template + " mail", ex);
     }
+    log.info("Sending {} mail", template);
+    mailSender.send(message);
   }
 }

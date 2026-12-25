@@ -32,3 +32,17 @@ jobs:
 
       - name: Verify
         run: ./mvnw -B verify -Dspotless.check.skip=true
+
+  docker:
+    # Catches Dockerfile breakage (layer extraction, base images) on every push.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build image
+        run: docker build -t spring-boot-template:ci .
+
+      - name: Check that the entrypoint starts the app
+        # No database here, so the app exits later; reaching this log line proves the image layout.
+        run: docker run --rm spring-boot-template:ci 2>&1 | grep -m1 "Starting SpringBootTemplateApplication"

@@ -7,8 +7,4 @@ public class ResourceNotFoundException extends RuntimeException {
         "%s not found with the given input data %s : '%s'"
             .formatted(resourceName, fieldName, fieldValue));
   }
-
-  public ResourceNotFoundException(String message) {
-    super(message);
-  }
 }

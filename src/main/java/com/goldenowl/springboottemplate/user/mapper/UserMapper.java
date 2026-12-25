@@ -1,6 +1,5 @@
 package com.goldenowl.springboottemplate.user.mapper;
 
-import com.goldenowl.springboottemplate.auth.mapper.RoleMapper;
 import com.goldenowl.springboottemplate.user.dto.UserProfileDTO;
 import com.goldenowl.springboottemplate.user.entity.UserEntity;
 import org.mapstruct.Mapper;

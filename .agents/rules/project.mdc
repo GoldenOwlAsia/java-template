@@ -12,10 +12,10 @@ Java 21 · Spring Boot 4.1 · package-by-feature monolith. Human runbook: `READM
 ```text
 src/main/java/.../springboottemplate/
   app/        # shared: config, BaseEntity, exceptions, utils, debug controllers
-  auth/       # JWT, OAuth2, SecurityConfig, roles, token blacklist
-  user/       # UserEntity, profile, verification/status
+  auth/       # JWT, OAuth2, SecurityConfig, token blacklist
+  user/       # UserEntity, profile, verification/status, roles + permissions
   article/    # sample CRUD + @Cacheable detail
-  email/      # MailService + Thymeleaf handlers
+  email/      # MailService + Thymeleaf templates
 src/main/resources/
   application.yml           # base + spring.profiles.default=dev
   application-dev.yml       # local debug
@@ -39,7 +39,7 @@ src/test/...                # mirror packages; profile test (H2, no Redis)
 ```bash
 ./mvnw spotless:apply
 ./mvnw test                     # local iterate
-./mvnw -Dtest=ClassNameTest test
+./mvnw test -Dtest=ClassNameTest
 ./mvnw verify                   # CI / pre-merge (test + package)
 ./mvnw spring-boot:run          # profile dev by default
 ./mvnw -DskipTests package

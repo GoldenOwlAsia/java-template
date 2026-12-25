@@ -27,9 +27,14 @@ docker compose up --build                        # includes app-api (default pro
 ## Rules
 
 - Copy `.env.example` → `.env`; **never commit** `.env`.
-- `JWT_SECRET_KEY` ≥ 32 chars; **required** on `prod` (no default in `application-prod.yml`).
-- `prod` also has no defaults for `DATABASE_*`, `GOOGLE_CLIENT_*`, `MAIL_*` — an unset var fails startup. Do not add fallbacks there.
+- `JWT_SECRET_KEY` ≥ 32 chars; **required** on every profile except `dev`. `JwtConfig` refuses the sample key (`change-me…`) outside `dev`.
+- Risky defaults live in `application-dev.yml` only (sample JWT key, Swagger, error messages, seed admin). `application.yml` stays safe, so a new profile such as `staging` starts closed.
+- The image sets `SPRING_PROFILES_ACTIVE=prod`; without it the app would start as `dev`.
+- Compose publishes Postgres and Redis on `127.0.0.1` only. Keep the prefix: Docker's published ports bypass the host firewall.
+- `prod` also has no defaults for `DATABASE_*`, `GOOGLE_CLIENT_*`, `MAIL_*`, `OAUTH2_REDIRECT_URI` — an unset var fails startup. Do not add fallbacks there or in `docker-compose.yml`.
 - `CORS_ALLOWED_ORIGINS` is comma-separated. Local yml defaults to `localhost:3000` and `:5173`; **prod is empty** unless the env var is set.
 - Compose `app-api` uses `SPRING_PROFILES_ACTIVE` default **prod**; override with `dev` only for debugging.
 - Keep mail + redis actuator health disabled (availability over infra probes).
-- Dev actuator exposure is `health,info,metrics` — never `include: "*"`.
+- Dev actuator exposure is `health,info,metrics,prometheus`; prod `health,prometheus` — never `include: "*"`.
+- Actuator runs on `MANAGEMENT_PORT` (8161), unauthenticated by design: Compose `expose`s it, never `ports`. Healthchecks hit `:8161/actuator/health`.
+- Image runs `java $JAVA_OPTS -jar application.jar` from extracted layers; tune memory via `JAVA_OPTS`, not by editing the entrypoint.

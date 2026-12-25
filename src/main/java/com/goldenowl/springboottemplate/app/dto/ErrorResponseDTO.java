@@ -1,22 +1,12 @@
 package com.goldenowl.springboottemplate.app.dto;
 
 import java.util.Map;
-import lombok.AllArgsConstructor;
 import lombok.Builder;
-import lombok.Data;
-import lombok.NoArgsConstructor;
 
-@Data
+/**
+ * Body of every error response. {@code requestId} matches the {@code X-Request-Id} header and the
+ * server logs, so clients can quote it in bug reports.
+ */
 @Builder
-@NoArgsConstructor
-@AllArgsConstructor
-public class ErrorResponseDTO {
-
-  private int status;
-
-  private String message;
-
-  private String path;
-
-  private Map<String, String> errors;
-}
+public record ErrorResponseDTO(
+    int status, String message, String path, String requestId, Map<String, String> errors) {}

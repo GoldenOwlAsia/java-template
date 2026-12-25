@@ -1,17 +1,19 @@
 package com.goldenowl.springboottemplate.auth.service;
 
 import com.goldenowl.springboottemplate.app.utils.NormalizeUtils;
-import com.goldenowl.springboottemplate.auth.entity.CustomOAuth2User;
-import com.goldenowl.springboottemplate.auth.entity.RoleEntity;
-import com.goldenowl.springboottemplate.auth.enumeration.UserDefaultType;
+import com.goldenowl.springboottemplate.user.entity.RoleEntity;
 import com.goldenowl.springboottemplate.user.entity.UserEntity;
+import com.goldenowl.springboottemplate.user.enumeration.RoleName;
 import com.goldenowl.springboottemplate.user.enumeration.UserStatus;
+import com.goldenowl.springboottemplate.user.event.WelcomeMailEvent;
 import com.goldenowl.springboottemplate.user.repository.UserRepository;
+import com.goldenowl.springboottemplate.user.service.RoleService;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.client.userinfo.DefaultOAuth2UserService;
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserRequest;
@@ -37,6 +39,8 @@ public class CustomOAuth2UserService implements OAuth2UserService<OAuth2UserRequ
 
   private final PasswordEncoder passwordEncoder;
 
+  private final ApplicationEventPublisher eventPublisher;
+
   @Override
   @Transactional
   public OAuth2User loadUser(OAuth2UserRequest userRequest) throws OAuth2AuthenticationException {
@@ -56,9 +60,11 @@ public class CustomOAuth2UserService implements OAuth2UserService<OAuth2UserRequ
       claimPendingAccount(user);
       dirty = true;
     }
+    // Only PENDING is promoted; any other non-active status (e.g. a future BLOCKED) stays locked.
     if (user.getStatus() != UserStatus.ACTIVE) {
-      user.setStatus(UserStatus.ACTIVE);
-      dirty = true;
+      log.warn("OAuth2 login rejected for {}: account status {}", email, user.getStatus());
+      throw new OAuth2AuthenticationException(
+          new OAuth2Error("account_disabled", "Account is not active", null));
     }
     if (!oauthId.equals(user.getOauthId())) {
       user.setOauthId(oauthId);
@@ -91,16 +97,19 @@ public class CustomOAuth2UserService implements OAuth2UserService<OAuth2UserRequ
 
   private UserEntity createOAuthUser(OAuth2User oauth2User, String email, String oauthId) {
     log.info("No existing user found with email: {}. Creating new user...", email);
-    return userRepository.save(
-        UserEntity.builder()
-            .email(email)
-            .username(email)
-            .name(oauth2User.getAttribute("name"))
-            .password(randomPassword())
-            .status(UserStatus.ACTIVE)
-            .roles(defaultRoles())
-            .oauthId(oauthId)
-            .build());
+    UserEntity user =
+        userRepository.save(
+            UserEntity.builder()
+                .email(email)
+                .username(email)
+                .name(oauth2User.getAttribute("name"))
+                .password(randomPassword())
+                .status(UserStatus.ACTIVE)
+                .roles(defaultRoles())
+                .oauthId(oauthId)
+                .build());
+    eventPublisher.publishEvent(WelcomeMailEvent.of(user));
+    return user;
   }
 
   /**
@@ -110,9 +119,10 @@ public class CustomOAuth2UserService implements OAuth2UserService<OAuth2UserRequ
   private void claimPendingAccount(UserEntity user) {
     log.info("Claiming pending account for email {} via OAuth2", user.getEmail());
     user.setPassword(randomPassword());
-    user.setCurrentVerificationToken(null);
+    user.setVerificationTokenHash(null);
     user.setExpiredVerificationTokenDate(null);
-    if (user.getRoles() == null || user.getRoles().isEmpty()) {
+    user.setStatus(UserStatus.ACTIVE);
+    if (user.getRoles().isEmpty()) {
       user.setRoles(defaultRoles());
     }
   }
@@ -123,6 +133,6 @@ public class CustomOAuth2UserService implements OAuth2UserService<OAuth2UserRequ
 
   // Mutable: Hibernate may clear() and refill the collection later.
   private Set<RoleEntity> defaultRoles() {
-    return new HashSet<>(Set.of(roleService.getRoleByName(UserDefaultType.USER.name())));
+    return new HashSet<>(Set.of(roleService.getRole(RoleName.USER)));
   }
 }

@@ -13,7 +13,7 @@ public interface AuthService {
 
   TokenResponseDTO refreshToken(String refreshToken);
 
-  LoginResponseDTO getLoginResponseWithAssignedTokens(String username);
+  LoginResponseDTO exchangeOAuth2Code(String code);
 
   void signup(RegistrationDTO registrationDTO, String clientIp);
 

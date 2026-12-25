@@ -1,28 +1,29 @@
 ---
 name: add-mail-handler
 description: >-
-  Adds a Thymeleaf email handler in the email feature (AbstractMailHandler,
-  MailService wiring, template HTML, AttributeConstant keys, optional
+  Adds a Thymeleaf email in the email feature (MailTemplate enum entry,
+  MailService method, template HTML, AttributeConstant keys, mail event +
   UserMailDispatcher). Use when the user asks for a new email/mail template,
-  verification mail, welcome mail, notification email, or AbstractMailHandler.
+  verification mail, welcome mail, or notification email.
 ---
 
-# Add a mail handler
+# Add a mail
 
-Follow existing handlers: `VerifyUserMailHandler`, `CompleteUserMailHandler`.
+Follow the existing pair: `MailTemplate.VERIFY_USER` / `sendVerifyUserMail` and `MailTemplate.WELCOME` / `sendWelcomeMail`.
 
 ## Steps
 
-1. Add mail DTO under `email/dto/` (`@Data` `@Builder`) if needed.
-2. Add keys to `AttributeConstant` for template variables.
-3. Create `email/template/<Name>MailHandler.java` extending `AbstractMailHandler`.
-4. Add HTML under `src/main/resources/templates/email/<name>-mail-template.html`.
-5. Wire send method on `MailService` / `MailServiceImpl` (catch `MessagingException`, log, do not rethrow).
-6. Trigger it with an event record (like `user.event.WelcomeMailEvent`) published from the entity listener or service. Handle it in `UserMailDispatcher` with `@Async` + `@TransactionalEventListener(phase = AFTER_COMMIT, fallbackExecution = true)`. Keep `UserEntityListener` **sync** — Hibernate does not invoke Spring proxies on entity-listener methods.
+1. Mail DTO under `email/dto/` as a `record` with Lombok `@Builder` (see `VerifyUserMailDTO`).
+2. Template variable keys in `AttributeConstant`.
+3. Add an entry to `email.constant.MailTemplate`: subject + template file name.
+4. HTML under `src/main/resources/templates/email/<name>-mail-template.html`. Inline CSS only, web-safe fonts, no external stylesheets (mail clients block them).
+5. `MailService` method + `MailServiceImpl`: build a Thymeleaf `Context` from the DTO and call the private `send(recipient, MailTemplate, context)`. It throws `MailException` on failure; do not catch it there.
+6. Event record under `user.event` (or the owning feature) with a static `of(entity)` that snapshots fields. Publish it from the **service** inside the transaction (`eventPublisher.publishEvent(...)`), right where the mail is intended.
+7. Handle it in `UserMailDispatcher` with `@Async` + `@TransactionalEventListener(phase = AFTER_COMMIT, fallbackExecution = true)`; catch and `warn` there so SMTP failures never affect the business flow.
 
 ## Do not
 
-- Put `@Async` on `@PostPersist` / `@PostUpdate` methods.
-- Send mail from controllers.
-- Fail the business transaction solely because SMTP failed.
-- Log credentials or full raw MIME unless debugging was requested.
+- Send mail from controllers, or call `MailService` directly inside a transaction.
+- Publish mail events from JPA entity callbacks (`@PostPersist` / `@PostUpdate`): it hides side effects in persistence.
+- Fail the business transaction because SMTP failed.
+- Log credentials or full rendered HTML.

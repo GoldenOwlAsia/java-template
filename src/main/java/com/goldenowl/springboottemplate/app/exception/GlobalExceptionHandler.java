@@ -1,13 +1,10 @@
 package com.goldenowl.springboottemplate.app.exception;
 
-import com.goldenowl.springboottemplate.app.constant.ProfileConstant;
 import com.goldenowl.springboottemplate.app.dto.ErrorResponseDTO;
 import com.goldenowl.springboottemplate.app.utils.ExceptionHandlerUtils;
 import java.util.HashMap;
 import java.util.Map;
-import lombok.RequiredArgsConstructor;
-import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
@@ -27,19 +24,21 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 @RestControllerAdvice
-@RequiredArgsConstructor
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
   private static final String GENERIC_SERVER_ERROR = "Internal server error";
 
-  private final Environment environment;
+  private final boolean exposeErrorMessages;
 
-  @ExceptionHandler({
-    InvalidTokenException.class,
-    SignUpNotValidException.class,
-    LoginNotValidException.class,
-    IllegalArgumentException.class
-  })
+  /** {@code goldenowl.errors.expose-message}: echo 5xx exception messages (dev only). */
+  public GlobalExceptionHandler(
+      @Value("${goldenowl.errors.expose-message:false}") boolean exposeErrorMessages) {
+    this.exposeErrorMessages = exposeErrorMessages;
+  }
+
+  // IllegalArgumentException is deliberately not here: thrown from library or app code it means a
+  // bug (500), not a client mistake. Throw InvalidRequestException for bad client input.
+  @ExceptionHandler({InvalidRequestException.class, SignUpNotValidException.class})
   ResponseEntity<ErrorResponseDTO> handleBadRequestsException(
       RuntimeException ex, WebRequest request) {
     return ExceptionHandlerUtils.generateErrorResponse(ex, request, HttpStatus.BAD_REQUEST);
@@ -82,9 +81,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         headers);
   }
 
-  @ExceptionHandler(BlacklistedTokenException.class)
-  ResponseEntity<ErrorResponseDTO> handleBlacklistedToken(
-      BlacklistedTokenException ex, WebRequest request) {
+  // Bad, expired or revoked credentials all mean the same to a client: log in again.
+  @ExceptionHandler({
+    BlacklistedTokenException.class,
+    InvalidTokenException.class,
+    LoginNotValidException.class
+  })
+  ResponseEntity<ErrorResponseDTO> handleUnauthorized(RuntimeException ex, WebRequest request) {
     return ExceptionHandlerUtils.generateErrorResponse(ex, request, HttpStatus.UNAUTHORIZED);
   }
 
@@ -167,7 +170,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
   @ExceptionHandler(Exception.class)
   ResponseEntity<ErrorResponseDTO> handleUnhandled(Exception ex, WebRequest request) {
     String message =
-        hideExceptionMessage() || !StringUtils.hasText(ex.getMessage())
+        !exposeErrorMessages || !StringUtils.hasText(ex.getMessage())
             ? GENERIC_SERVER_ERROR
             : ex.getMessage();
     return ExceptionHandlerUtils.generateErrorResponse(
@@ -178,9 +181,5 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
   private static <T> ResponseEntity<T> withHeaders(
       ResponseEntity<? extends T> response, HttpHeaders headers) {
     return new ResponseEntity<>(response.getBody(), headers, response.getStatusCode());
-  }
-
-  private boolean hideExceptionMessage() {
-    return environment.acceptsProfiles(Profiles.of(ProfileConstant.PRODUCTION));
   }
 }

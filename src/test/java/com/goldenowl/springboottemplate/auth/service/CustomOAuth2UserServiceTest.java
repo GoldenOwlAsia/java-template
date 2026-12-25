@@ -12,11 +12,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.goldenowl.springboottemplate.auth.entity.CustomOAuth2User;
-import com.goldenowl.springboottemplate.auth.entity.RoleEntity;
+import com.goldenowl.springboottemplate.user.entity.RoleEntity;
 import com.goldenowl.springboottemplate.user.entity.UserEntity;
+import com.goldenowl.springboottemplate.user.enumeration.RoleName;
 import com.goldenowl.springboottemplate.user.enumeration.UserStatus;
+import com.goldenowl.springboottemplate.user.event.WelcomeMailEvent;
 import com.goldenowl.springboottemplate.user.repository.UserRepository;
+import com.goldenowl.springboottemplate.user.service.RoleService;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -31,6 +33,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedConstruction;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.userinfo.DefaultOAuth2UserService;
@@ -49,6 +52,8 @@ class CustomOAuth2UserServiceTest {
   @Mock private RoleService roleService;
 
   @Mock private PasswordEncoder passwordEncoder;
+
+  @Mock private ApplicationEventPublisher eventPublisher;
 
   private OAuth2UserRequest userRequest;
 
@@ -99,7 +104,7 @@ class CustomOAuth2UserServiceTest {
         service -> {
           when(userRepository.findByEmailIgnoreCase("alice@example.com"))
               .thenReturn(Optional.empty());
-          when(roleService.getRoleByName("USER")).thenReturn(role);
+          when(roleService.getRole(RoleName.USER)).thenReturn(role);
           when(passwordEncoder.encode(anyString())).thenReturn("encoded");
           when(userRepository.save(any(UserEntity.class)))
               .thenAnswer(invocation -> invocation.getArgument(0));
@@ -115,6 +120,7 @@ class CustomOAuth2UserServiceTest {
           assertEquals(UserStatus.ACTIVE, saved.getStatus());
           assertEquals("google:subject-1", saved.getOauthId());
           assertEquals(Set.of(role), saved.getRoles());
+          verify(eventPublisher).publishEvent(any(WelcomeMailEvent.class));
         });
   }
 
@@ -129,7 +135,7 @@ class CustomOAuth2UserServiceTest {
             .name("Squatter")
             .password("attacker-password-hash")
             .status(UserStatus.PENDING)
-            .currentVerificationToken("verify-token")
+            .verificationTokenHash("verify-token-hash")
             .expiredVerificationTokenDate(LocalDateTime.now().plusMinutes(5))
             .oauthId(null)
             .build();
@@ -138,7 +144,7 @@ class CustomOAuth2UserServiceTest {
         service -> {
           when(userRepository.findByEmailIgnoreCase("alice@example.com"))
               .thenReturn(Optional.of(existing));
-          when(roleService.getRoleByName("USER")).thenReturn(role);
+          when(roleService.getRole(RoleName.USER)).thenReturn(role);
           when(passwordEncoder.encode(anyString())).thenReturn("random-password-hash");
           when(userRepository.save(existing)).thenReturn(existing);
 
@@ -147,7 +153,7 @@ class CustomOAuth2UserServiceTest {
           assertEquals(UserStatus.ACTIVE, existing.getStatus());
           assertEquals("google:subject-1", existing.getOauthId());
           assertEquals("random-password-hash", existing.getPassword());
-          assertNull(existing.getCurrentVerificationToken());
+          assertNull(existing.getVerificationTokenHash());
           assertNull(existing.getExpiredVerificationTokenDate());
           assertEquals(Set.of(role), existing.getRoles());
           verify(userRepository).save(existing);
@@ -208,7 +214,9 @@ class CustomOAuth2UserServiceTest {
         mockConstruction(
             DefaultOAuth2UserService.class,
             (mock, context) -> when(mock.loadUser(userRequest)).thenReturn(oauth2User))) {
-      test.accept(new CustomOAuth2UserService(userRepository, roleService, passwordEncoder));
+      test.accept(
+          new CustomOAuth2UserService(
+              userRepository, roleService, passwordEncoder, eventPublisher));
     }
   }
 }

@@ -1,12 +1,9 @@
 package com.goldenowl.springboottemplate.user.entity;
 
 import com.goldenowl.springboottemplate.app.entity.BaseEntity;
-import com.goldenowl.springboottemplate.auth.entity.RoleEntity;
 import com.goldenowl.springboottemplate.user.enumeration.UserStatus;
-import com.goldenowl.springboottemplate.user.listener.UserEntityListener;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.EntityListeners;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
@@ -15,6 +12,7 @@ import jakarta.persistence.JoinTable;
 import jakarta.persistence.ManyToMany;
 import jakarta.persistence.Table;
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.Set;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -31,7 +29,6 @@ import org.hibernate.annotations.SoftDelete;
 @AllArgsConstructor
 @Builder
 @SoftDelete
-@EntityListeners(UserEntityListener.class)
 public class UserEntity extends BaseEntity {
 
   @Column(nullable = false)
@@ -52,7 +49,8 @@ public class UserEntity extends BaseEntity {
   @Builder.Default
   private UserStatus status = UserStatus.ACTIVE;
 
-  @Column private String currentVerificationToken;
+  /** SHA-256 of the mailed verification token; the token itself is never stored. */
+  @Column private String verificationTokenHash;
 
   @Column private LocalDateTime expiredVerificationTokenDate;
 
@@ -61,5 +59,6 @@ public class UserEntity extends BaseEntity {
       name = "GO_USER_ROLES",
       joinColumns = @JoinColumn(name = "user_id"),
       inverseJoinColumns = @JoinColumn(name = "role_id"))
-  private Set<RoleEntity> roles;
+  @Builder.Default
+  private Set<RoleEntity> roles = new HashSet<>();
 }

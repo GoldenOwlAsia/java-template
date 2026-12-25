@@ -20,12 +20,12 @@ class UserMailDispatcher {
   @Async
   @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
   public void onVerificationMail(VerificationMailEvent event) {
-    log.info("Preparing to send verification email for user: {}", event.mail().getEmail());
+    log.info("Preparing to send verification email for user: {}", event.mail().email());
     try {
       mailService.sendVerifyUserMail(event.mail());
     } catch (Exception ex) {
       log.warn(
-          "Failed to send verification email to {}: {}", event.mail().getEmail(), ex.getMessage());
+          "Failed to send verification email to {}: {}", event.mail().email(), ex.getMessage());
     }
   }
 
@@ -33,9 +33,9 @@ class UserMailDispatcher {
   @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
   public void onWelcomeMail(WelcomeMailEvent event) {
     try {
-      mailService.sendCompleteUserMail(event.mail());
+      mailService.sendWelcomeMail(event.mail());
     } catch (Exception ex) {
-      log.warn("Failed to send welcome email to {}: {}", event.mail().getEmail(), ex.getMessage());
+      log.warn("Failed to send welcome email to {}: {}", event.mail().email(), ex.getMessage());
     }
   }
 }

@@ -11,11 +11,7 @@ public interface UserRepository extends JpaRepository<UserEntity, String> {
   @EntityGraph(attributePaths = {"roles", "roles.permissions"})
   Optional<UserEntity> findByUsernameAndStatus(String username, UserStatus status);
 
-  Optional<UserEntity> findByUsername(String username);
-
-  Optional<UserEntity> findByCurrentVerificationTokenAndStatus(String token, UserStatus status);
-
-  Optional<UserEntity> findByUsernameAndStatusIn(String username, Iterable<UserStatus> statuses);
+  Optional<UserEntity> findByVerificationTokenHashAndStatus(String tokenHash, UserStatus status);
 
   boolean existsByUsername(String username);
 

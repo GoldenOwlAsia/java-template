@@ -8,7 +8,7 @@ import org.springframework.data.domain.Pageable;
 
 public interface ArticleService {
 
-  String createArticle(ArticleSaveDTO articleSaveDTO);
+  String createArticle(String authorUsername, ArticleSaveDTO articleSaveDTO);
 
   void updateArticle(String id, ArticleSaveDTO articleSaveDTO);
 

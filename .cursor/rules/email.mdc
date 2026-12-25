@@ -1,5 +1,5 @@
 ---
-description: Email / Thymeleaf mail handler conventions
+description: Email / Thymeleaf mail conventions
 globs:
   - "**/email/**/*.java"
   - "**/templates/email/**"

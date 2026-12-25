@@ -1,10 +1,14 @@
 package com.goldenowl.springboottemplate.auth.service.impl;
 
 import com.goldenowl.springboottemplate.app.constant.ProfileConstant;
-import com.goldenowl.springboottemplate.auth.service.JwtService;
+import com.goldenowl.springboottemplate.app.exception.InvalidTokenException;
+import com.goldenowl.springboottemplate.auth.service.JwtService.TokenClaims;
 import com.goldenowl.springboottemplate.auth.service.TokenBlacklistService;
+import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Profile;
@@ -22,84 +26,105 @@ class TokenBlacklistServiceImpl implements TokenBlacklistService {
 
   private static final String REFRESH_TOKEN_KEY_PREFIX = "auth:blacklist:refresh:";
 
+  private static final String FAMILY_KEY_PREFIX = "auth:blacklist:family:";
+
   private final StringRedisTemplate stringRedisTemplate;
 
-  private final JwtService jwtService;
+  private final Clock clock;
 
   @Override
-  public void blacklistAccessToken(String token) {
-    blacklist(ACCESS_TOKEN_KEY_PREFIX, token);
+  public void blacklist(TokenClaims token) {
+    String prefix = token.isRefreshToken() ? REFRESH_TOKEN_KEY_PREFIX : ACCESS_TOKEN_KEY_PREFIX;
+    entryFor(prefix, token)
+        .ifPresent(
+            entry -> {
+              try {
+                stringRedisTemplate.opsForValue().set(entry.key(), "1", entry.ttl());
+              } catch (Exception ex) {
+                log.warn("Redis unavailable; skip blacklisting token: {}", ex.getMessage());
+              }
+            });
   }
 
   @Override
-  public void blacklistRefreshToken(String refreshToken) {
-    blacklist(REFRESH_TOKEN_KEY_PREFIX, refreshToken);
-  }
-
-  @Override
-  public boolean tryConsumeRefreshToken(String refreshToken) {
-    BlacklistEntry entry = resolveEntry(REFRESH_TOKEN_KEY_PREFIX, refreshToken);
-    if (entry == null) {
+  public boolean tryConsumeRefreshToken(TokenClaims refreshToken) {
+    Optional<BlacklistEntry> entry = entryFor(REFRESH_TOKEN_KEY_PREFIX, refreshToken);
+    if (entry.isEmpty()) {
       return false;
     }
     try {
-      Boolean firstUse =
-          stringRedisTemplate.opsForValue().setIfAbsent(entry.key(), "1", entry.ttl());
-      return Boolean.TRUE.equals(firstUse);
+      return Boolean.TRUE.equals(
+          stringRedisTemplate.opsForValue().setIfAbsent(entry.get().key(), "1", entry.get().ttl()));
     } catch (Exception ex) {
-      log.warn("Redis unavailable; allow refresh token consume: {}", ex.getMessage());
-      return true;
+      throw refreshNotVerifiable(ex);
     }
   }
 
   @Override
-  public boolean isAccessTokenBlacklisted(String token) {
-    if (!StringUtils.hasText(token)) {
+  public void revokeFamily(String familyId, Duration ttl) {
+    if (!StringUtils.hasText(familyId)) {
+      return;
+    }
+    try {
+      stringRedisTemplate.opsForValue().set(FAMILY_KEY_PREFIX + familyId, "1", ttl);
+    } catch (Exception ex) {
+      log.warn("Redis unavailable; skip revoking session {}: {}", familyId, ex.getMessage());
+    }
+  }
+
+  @Override
+  public boolean isFamilyRevoked(String familyId) {
+    if (!StringUtils.hasText(familyId)) {
       return false;
     }
     try {
-      String jti = jwtService.extractTokenId(token);
-      if (!StringUtils.hasText(jti)) {
-        return false;
-      }
-      return Boolean.TRUE.equals(stringRedisTemplate.hasKey(ACCESS_TOKEN_KEY_PREFIX + jti));
+      return Boolean.TRUE.equals(stringRedisTemplate.hasKey(FAMILY_KEY_PREFIX + familyId));
+    } catch (Exception ex) {
+      throw refreshNotVerifiable(ex);
+    }
+  }
+
+  @Override
+  public boolean isAccessTokenBlacklisted(TokenClaims accessToken) {
+    List<String> keys = new ArrayList<>(2);
+    if (StringUtils.hasText(accessToken.id())) {
+      keys.add(ACCESS_TOKEN_KEY_PREFIX + accessToken.id());
+    }
+    if (StringUtils.hasText(accessToken.familyId())) {
+      keys.add(FAMILY_KEY_PREFIX + accessToken.familyId());
+    }
+    if (keys.isEmpty()) {
+      return false;
+    }
+    try {
+      // EXISTS k1 k2: one round trip for both checks.
+      Long found = stringRedisTemplate.countExistingKeys(keys);
+      return found != null && found > 0;
     } catch (Exception ex) {
       log.warn("Redis unavailable; treat token as not blacklisted: {}", ex.getMessage());
       return false;
     }
   }
 
-  private void blacklist(String keyPrefix, String token) {
-    BlacklistEntry entry = resolveEntry(keyPrefix, token);
-    if (entry == null) {
-      return;
-    }
-    try {
-      stringRedisTemplate.opsForValue().set(entry.key(), "1", entry.ttl());
-    } catch (Exception ex) {
-      log.warn("Redis unavailable; skip blacklisting token: {}", ex.getMessage());
-    }
+  /**
+   * Refresh fails closed, unlike the rest of this class: without Redis a copied token could be
+   * replayed for days. Not {@code false}: that would look like theft and end the session.
+   */
+  private static InvalidTokenException refreshNotVerifiable(Exception ex) {
+    log.warn("Redis unavailable; reject refresh: {}", ex.getMessage());
+    return new InvalidTokenException("Session could not be verified, log in again");
   }
 
-  private BlacklistEntry resolveEntry(String keyPrefix, String token) {
-    if (!StringUtils.hasText(token)) {
-      return null;
+  /** Key + TTL until the JWT expires; empty when there is nothing left to revoke. */
+  private Optional<BlacklistEntry> entryFor(String keyPrefix, TokenClaims token) {
+    if (!StringUtils.hasText(token.id())) {
+      return Optional.empty();
     }
-    try {
-      String jti = jwtService.extractTokenId(token);
-      Instant expiration = jwtService.extractExpiration(token);
-      if (!StringUtils.hasText(jti)) {
-        return null;
-      }
-      Duration ttl = Duration.between(Instant.now(), expiration);
-      if (ttl.isNegative() || ttl.isZero()) {
-        return null;
-      }
-      return new BlacklistEntry(keyPrefix + jti, ttl);
-    } catch (Exception ex) {
-      log.warn("Skip blacklisting invalid or unreadable token: {}", ex.getMessage());
-      return null;
+    Duration ttl = Duration.between(clock.instant(), token.expiresAt());
+    if (ttl.isNegative() || ttl.isZero()) {
+      return Optional.empty();
     }
+    return Optional.of(new BlacklistEntry(keyPrefix + token.id(), ttl));
   }
 
   private record BlacklistEntry(String key, Duration ttl) {}

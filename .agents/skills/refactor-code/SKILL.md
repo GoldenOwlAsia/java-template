@@ -34,7 +34,7 @@ From `.agents/rules/project.mdc` and `auth-redis.mdc`:
 - Token blacklist stays `StringRedisTemplate` + JWT **`jti`**; refresh consume is **SET NX**.
 - Do not move blacklist onto Spring `CacheManager`.
 - Do not add Redisson or a second Redis client.
-- Redis/mail health stay disabled; Redis down stays **fail-open**.
+- Redis/mail health stay disabled; Redis down stays **fail-open**, except token refresh and the OAuth2 login code (**fail-closed**).
 - Do not commit `.env` / secrets.
 - Do not replace JWT with sessions.
 
@@ -59,8 +59,8 @@ Open the matching rule; do not invent a second style.
 - Keep a vertical slice inside one feature: `controller` · `service`/`impl` ·
   `repository` · `entity` · `dto` · `mapper`.
 - `app` = shared config, `BaseEntity`, exceptions, utils — **no domain rules**.
-- `auth` = tokens/security/roles — **not** profile CRUD.
-- `user` = user persistence/profile/status — **not** JWT issuance.
+- `auth` = login/tokens/security — **not** roles or profile CRUD.
+- `user` = user persistence/profile/status, roles + permissions — **not** JWT issuance.
 - Moving a type across features: update imports, MapStruct `uses`, tests, and
   permissions together. Do not leave a “helper” dump in `app`.
 
@@ -81,7 +81,7 @@ Open the matching rule; do not invent a second style.
 
 ### API / data consistency (if you touch those files)
 
-- Paths `/api/v1/<plural>`; create → `201` + Location; list → `GET .../paging`
+- Paths `/api/v1/<plural>`; create → `201` + Location; no body → `204`; list → `GET /api/v1/<plural>`
   + `@PageableDefault`.
 - Permissions: `FEATURE_READ|CREATE|UPDATE|DELETE` matching `GO_PERMISSION`.
 - Entities extend `BaseEntity`; `@SoftDelete` like `ArticleEntity`. Do not
@@ -108,10 +108,10 @@ Prefer mechanical, local moves that match neighbors:
 - New frameworks, MapStruct alternatives, extra response envelopes.
 - Broad rename across the repo “for consistency” without being asked.
 - Changing auth/JWT/blacklist/cache semantics to look cleaner.
-- Enabling Redis/mail health or tightening fail-open to fail-closed.
+- Enabling Redis/mail health, or changing what fails open and what fails closed.
 - Editing old `V*__*.sql` to match Java after a rename — add a **new** migration
   if the schema/permission names must change.
-- Putting `@Async` on JPA entity-listener methods (see **add-mail-handler**).
+- Publishing mail/side-effect events from JPA entity listeners (see **add-mail-handler**).
 - Reformatting by hand — use `./mvnw spotless:apply`.
 
 ## 5. Workflow
@@ -120,7 +120,7 @@ Prefer mechanical, local moves that match neighbors:
 2. Apply the smallest set of edits that fixes those violations.
 3. Update tests in the same feature if signatures / visibility / packages moved.
 4. `./mvnw spotless:apply`
-5. Smallest tests: `./mvnw -Dtest=TouchedClassTest,… test`
+5. Smallest tests: `./mvnw test -Dtest=TouchedClassTest,…`
 6. If you touched auth / JWT / blacklist / cache, also run the suite in
    `.agents/rules/tests.mdc`.
 
