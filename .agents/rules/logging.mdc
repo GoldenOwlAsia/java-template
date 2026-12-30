@@ -6,7 +6,7 @@ alwaysApply: false
 
 # Logging (Slf4j)
 
-Use Lombok `@Slf4j` on services, listeners, mail handlers, filters/handlers that already do.
+Use Lombok `@Slf4j` on services, listeners and filters/handlers that already do.
 
 ## Levels
 
@@ -14,16 +14,28 @@ Use Lombok `@Slf4j` on services, listeners, mail handlers, filters/handlers that
 |-------|---------|
 | `info` | Business milestones (create/update/delete/login success, mail send start) |
 | `debug` | Noisy reads (paging, “still valid token”) |
-| `warn` | Expected degradation (bad login, Redis down fail-open, mail send failed but flow continues) |
-| `error` | Failures that need attention (OAuth failure, unhandled exceptions, mail MessagingException in MailService) |
+| `warn` | Expected degradation (bad login, failed or cancelled OAuth login, Redis down, mail send failed but flow continues) |
+| `error` | Failures that need attention (unhandled exceptions, login code could not be issued) |
 
 Prefer parameterized messages: `log.info("Creating article with title: {}", title)`.
+
+## Request id
+
+`RequestIdFilter` puts `requestId` in the MDC (and `X-Request-Id` on the response); `MdcTaskDecorator` copies it to `@Async` threads. Do not add the id to messages by hand. For a new executor or thread pool, apply the same decorator or the id is lost.
+
+## Sentry
+
+- Every `log.error` becomes a Sentry event when `SENTRY_DSN` is set. Use `error` only for what someone should look into; pass the exception as the last argument.
+- `SentryEventScrubber` drops the request URL, query and log arguments, not the exception message: keep personal data out of exception messages of 5xx errors.
+- Do not call the `Sentry` API from features and do not raise `sentry.exception-resolver-order`: it would report handled 4xx too.
 
 ## Never log
 
 - Passwords, raw JWT / refresh tokens, `Authorization` headers
 - Mail SMTP credentials, OAuth client secrets
 - Full request bodies that may contain secrets
+- Real request paths: path variables can be personal data (`/users/{username}`, an email for Google accounts). Log the route pattern, as `ExceptionHandlerUtils` does
+- Spring messages that quote the request: validation errors carry the rejected value (a password), unknown-route errors the URL, unreadable JSON a piece of the body. `ExceptionHandlerUtils` logs field names or a fixed text instead
 
 Log **usernames, emails, entity ids, titles** — not secrets.
 

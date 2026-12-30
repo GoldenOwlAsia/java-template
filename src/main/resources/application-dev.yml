@@ -4,10 +4,32 @@ spring:
       on-profile: dev
   jpa:
     show-sql: true
+  flyway:
+    # Adds the admin/admin123 seed; never include db/seed/dev outside dev.
+    locations: classpath:db/migration,classpath:db/seed/dev
+
+sentry:
+  environment: dev
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+
+goldenowl:
+  jwt:
+    # Public sample key; JwtConfig refuses it on every other profile.
+    secret-key: ${JWT_SECRET_KEY:change-me-to-a-secure-jwt-secret-key-32b}
+  errors:
+    expose-message: true
+  mail:
+    template-cache: false
 
 logging:
   level:
-    root: DEBUG
+    root: INFO
+    com.goldenowl: DEBUG
 
 management:
   endpoint:
@@ -16,7 +38,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,prometheus
   health:
     mail:
       enabled: false

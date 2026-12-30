@@ -20,14 +20,13 @@ class UserController {
   private final UserService userService;
 
   @GetMapping("/{username}")
-  @ResponseStatus(HttpStatus.OK)
   @PreAuthorize("hasRole('ADMIN') or #username == authentication.name")
   UserProfileDTO getProfileByUsername(@PathVariable String username) {
     return userService.getProfileByUsername(username);
   }
 
   @DeleteMapping("/{username}")
-  @ResponseStatus(HttpStatus.OK)
+  @ResponseStatus(HttpStatus.NO_CONTENT)
   @PreAuthorize("hasRole('ADMIN')")
   void deleteUser(@PathVariable String username) {
     userService.deleteUser(username);

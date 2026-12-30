@@ -7,7 +7,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.goldenowl.springboottemplate.app.exception.ResourceNotFoundException;
-import com.goldenowl.springboottemplate.app.utils.AuthenticationUtils;
 import com.goldenowl.springboottemplate.article.dto.ArticleDTO;
 import com.goldenowl.springboottemplate.article.dto.ArticleDetailDTO;
 import com.goldenowl.springboottemplate.article.dto.ArticleSaveDTO;
@@ -23,8 +22,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
-import org.mockito.MockedStatic;
-import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
@@ -46,7 +43,6 @@ class ArticleServiceImplTest {
 
   private static final String USERNAME = "testuser";
 
-  // Mock data sample
   private ArticleSaveDTO articleSaveDTO;
 
   private ArticleEntity articleEntity;
@@ -59,8 +55,7 @@ class ArticleServiceImplTest {
 
   @BeforeEach
   void setUp() {
-    articleSaveDTO = new ArticleSaveDTO();
-    articleSaveDTO.setTitle("Test Article");
+    articleSaveDTO = new ArticleSaveDTO("Test Article", "Body");
 
     userEntity = new UserEntity();
     userEntity.setUsername(USERNAME);
@@ -69,32 +64,22 @@ class ArticleServiceImplTest {
     articleEntity.setId(ARTICLE_ID);
     articleEntity.setAuthor(userEntity);
 
-    articleDTO = new ArticleDTO();
-    articleDTO.setTitle("Test Article");
+    articleDTO = new ArticleDTO(ARTICLE_ID, "Test Article", null, USERNAME);
 
-    articleDetailDTO = new ArticleDetailDTO();
-    articleDetailDTO.setTitle("Test Article Detail");
+    articleDetailDTO = new ArticleDetailDTO(ARTICLE_ID, "Test Article Detail", "Body", null, null);
   }
 
   @Test
   void createArticle_shouldSaveAndReturnId() {
-    // Mock AuthenticationUtils.getCurrentUsername()
-    try (MockedStatic<AuthenticationUtils> utilities =
-        Mockito.mockStatic(AuthenticationUtils.class)) {
-      utilities.when(AuthenticationUtils::getCurrentUsername).thenReturn(USERNAME);
+    when(userService.getUserByUsername(USERNAME)).thenReturn(userEntity);
+    when(articleMapper.mapToEntity(articleSaveDTO)).thenReturn(articleEntity);
+    when(articleRepository.save(articleEntity)).thenReturn(articleEntity);
 
-      when(userService.getUserByUsername(USERNAME)).thenReturn(userEntity);
-      when(articleMapper.mapToEntity(articleSaveDTO)).thenReturn(articleEntity);
-      when(articleRepository.save(articleEntity)).thenReturn(articleEntity);
+    String id = articleService.createArticle(USERNAME, articleSaveDTO);
 
-      String id = articleService.createArticle(articleSaveDTO);
-
-      assertEquals(ARTICLE_ID, id);
-      verify(userService).getUserByUsername(USERNAME);
-      verify(articleRepository).save(articleEntity);
-      verify(articleMapper).mapToEntity(articleSaveDTO);
-      assertEquals(userEntity, articleEntity.getAuthor());
-    }
+    assertEquals(ARTICLE_ID, id);
+    verify(articleRepository).save(articleEntity);
+    assertEquals(userEntity, articleEntity.getAuthor());
   }
 
   @Test
@@ -105,7 +90,7 @@ class ArticleServiceImplTest {
             invocation -> {
               ArticleSaveDTO dto = invocation.getArgument(0);
               ArticleEntity entity = invocation.getArgument(1);
-              entity.setTitle(dto.getTitle());
+              entity.setTitle(dto.title());
               return null;
             })
         .when(articleMapper)
@@ -162,7 +147,7 @@ class ArticleServiceImplTest {
     Page<ArticleDTO> result = articleService.getArticles(pageable);
 
     assertEquals(1, result.getTotalElements());
-    assertEquals(articleDTO.getTitle(), result.getContent().getFirst().getTitle());
+    assertEquals(articleDTO.title(), result.getContent().getFirst().title());
 
     verify(articleRepository).findAll(pageable);
     verify(articleMapper).mapToDto(articleEntity);
@@ -175,7 +160,7 @@ class ArticleServiceImplTest {
 
     ArticleDetailDTO result = articleService.getArticleDetailById(ARTICLE_ID);
 
-    assertEquals(articleDetailDTO.getTitle(), result.getTitle());
+    assertEquals(articleDetailDTO.title(), result.title());
     verify(articleRepository).findDetailedById(ARTICLE_ID);
     verify(articleMapper).mapToArticleDetailDTO(articleEntity);
   }

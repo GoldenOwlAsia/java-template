@@ -15,8 +15,9 @@ alwaysApply: false
 
 | Action | Pattern |
 |--------|---------|
-| Create | `@ResponseStatus(CREATED)` + `ResponseEntity.created(URI.create(base + "/" + id)).build()` |
-| Update/Delete/Read/Auth flows | `@ResponseStatus(OK)` + `void` or DTO body |
+| Create | 201: `@ResponseStatus(CREATED)` + `ResponseEntity.created(URI.create(base + "/" + id)).build()` (the annotation is what Swagger shows) |
+| Anything that returns a body | 200: just return the DTO. No `@ResponseStatus(OK)`, it is the default |
+| Update / delete / action without a body | 204: `@ResponseStatus(NO_CONTENT)` + `void` |
 | Validation / business errors | throw `app.exception.*` (handler maps status) |
 
 No custom response envelope — return DTOs / `Page<>` directly.
@@ -28,16 +29,21 @@ No custom response envelope — return DTOs / `Page<>` directly.
 | Feature permission | `@PreAuthorize("hasAuthority('ORDER_CREATE')")` — names match `GO_PERMISSION` |
 | Coarse admin | `@PreAuthorize("hasRole('ADMIN')")` — roles claim gets `ROLE_` prefix |
 | Self or admin | `@PreAuthorize("hasRole('ADMIN') or #username == authentication.name")` — see `UserController` |
+| Owner or admin (update/delete of user-owned rows) | permission **and** `(hasRole('ADMIN') or @<feature>Access.isAuthor(#id, authentication.name))` — see `ArticleController` + `ArticleAccess` (`existsByIdAndAuthorUsername`) |
 | Public auth routes | already `permitAll` under `/api/v1/auth/**` — no annotation required |
 
 Do not invent a second permission naming scheme; mirror `ARTICLE_READ|CREATE|UPDATE|DELETE`.
 
 ## Paging
 
-- List endpoint: `GET .../paging`
+- List endpoint: `GET /api/v1/<plural>` (the collection itself, no `/paging` suffix)
 - `@PageableDefault(page = 0, size = 10, sort = "createdAt", direction = DESC)`
-- Return `Page<FeatureDTO>`
+- Return `Page<FeatureDTO>` — serialized via DTO (`spring.data.web.pageable.serialization-mode: via-dto`): `{ content, page: { size, number, totalElements, totalPages } }`, max size 100.
+- Whitelist sort fields: `PageableUtils.requireSortableBy(pageable, SORTABLE_FIELDS)` first (see `ArticleController`).
 
 ## Body validation
 
 `@Valid @RequestBody` on write endpoints. Messages live on DTO fields.
+
+- Every `String` field has a `@Size(max = …)` (or a pattern that caps it), free text included: see `ArticleSaveDTO`.
+- Tokens, codes and passwords travel in the JSON body, never in the path or query: URLs end up in proxy and access logs. See `VerificationTokenDTO`.

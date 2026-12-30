@@ -3,8 +3,9 @@ services:
     image: postgres:17
     restart: always
     container_name: app-postgres-db
+    # Loopback only: Docker's published ports bypass the host firewall.
     ports:
-      - "5460:5432"
+      - "127.0.0.1:5460:5432"
     volumes:
       - app-postgres-db-data:/var/lib/postgresql/data
     environment:
@@ -23,9 +24,9 @@ services:
     image: redis:7-alpine
     restart: always
     container_name: app-redis
-    # Published for local ./mvnw runs. Do not expose in real deployments.
+    # For local ./mvnw runs. Loopback only: this Redis has no password.
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - app-redis-data:/data
     command: redis-server --appendonly yes
@@ -43,8 +44,15 @@ services:
       dockerfile: Dockerfile
     env_file: .env
     container_name: app-api
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     ports:
       - "8160:8160"
+    # Actuator (health, prometheus) on 8161: reachable inside the compose network only.
+    expose:
+      - "8161"
     depends_on:
       app-postgres-db:
         condition: service_healthy
@@ -67,8 +75,12 @@ services:
       REDIS_HOST: ${REDIS_HOST}
       REDIS_PORT: ${REDIS_PORT:-6379}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+      # No fallback: unset fails startup instead of sending login codes to localhost.
+      OAUTH2_REDIRECT_URI: ${OAUTH2_REDIRECT_URI}
+      # Requests reach the container straight from the published port, not via a proxy.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127\.0\.0\.1|::1}
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8160/actuator/health >/dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8161/actuator/health >/dev/null 2>&1 || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 10

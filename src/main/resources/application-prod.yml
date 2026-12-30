@@ -2,21 +2,41 @@ spring:
   config:
     activate:
       on-profile: prod
+  # No placeholder defaults in prod: a missing env var fails startup instead of
+  # silently using the local/dev values from application.yml.
+  datasource:
+    url: ${DATABASE_URL}
+    username: ${DATABASE_USERNAME}
+    password: ${DATABASE_PASSWORD}
+  security:
+    oauth2:
+      client:
+        registration:
+          google:
+            client-id: ${GOOGLE_CLIENT_ID}
+            client-secret: ${GOOGLE_CLIENT_SECRET}
   jpa:
     show-sql: false
   mail:
+    username: ${MAIL_USERNAME}
+    password: ${MAIL_PASSWORD}
     properties:
       mail:
         smtp:
           debug: false
 
-springdoc:
-  api-docs:
-    enabled: false
-  swagger-ui:
-    enabled: false
+server:
+  servlet:
+    session:
+      cookie:
+        # HTTPS only. Browsers also accept it on http://localhost.
+        secure: true
 
 logging:
+  structured:
+    format:
+      # One JSON object per line (Elastic Common Schema), MDC requestId included.
+      console: ecs
   level:
     root: INFO
     org.springframework.web: WARN
@@ -29,17 +49,23 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,prometheus
   health:
     mail:
       enabled: false
     redis:
       enabled: false
 
+sentry:
+  # Override with SENTRY_ENVIRONMENT, e.g. staging.
+  environment: prod
+
 # Require an explicit secret in production (no placeholder default).
 goldenowl:
   jwt:
     secret-key: ${JWT_SECRET_KEY}
+  oauth2:
+    redirect-uri: ${OAUTH2_REDIRECT_URI}
   cors:
     # Empty unless CORS_ALLOWED_ORIGINS is set (comma-separated).
     allowed-origins: ${CORS_ALLOWED_ORIGINS:}

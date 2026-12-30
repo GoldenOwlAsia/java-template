@@ -1,13 +1,14 @@
 package com.goldenowl.springboottemplate.user.listener;
 
-import com.goldenowl.springboottemplate.email.dto.CompleteUserMailDTO;
-import com.goldenowl.springboottemplate.email.dto.VerifyUserMailDTO;
 import com.goldenowl.springboottemplate.email.service.MailService;
-import com.goldenowl.springboottemplate.user.entity.UserEntity;
+import com.goldenowl.springboottemplate.user.event.VerificationMailEvent;
+import com.goldenowl.springboottemplate.user.event.WelcomeMailEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 @Component
 @RequiredArgsConstructor
@@ -17,33 +18,24 @@ class UserMailDispatcher {
   private final MailService mailService;
 
   @Async
-  void sendVerificationMail(UserEntity user) {
-    log.info("Preparing to send verification email for user: {}", user.getEmail());
+  @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+  public void onVerificationMail(VerificationMailEvent event) {
+    log.info("Preparing to send verification email for user: {}", event.mail().email());
     try {
-      mailService.sendVerifyUserMail(
-          VerifyUserMailDTO.builder()
-              .email(user.getEmail())
-              .name(user.getName())
-              .verifyToken(user.getCurrentVerificationToken())
-              .expiredDate(user.getExpiredVerificationTokenDate())
-              .build());
+      mailService.sendVerifyUserMail(event.mail());
     } catch (Exception ex) {
-      log.warn("Failed to send verification email to {}: {}", user.getEmail(), ex.getMessage());
+      log.warn(
+          "Failed to send verification email to {}: {}", event.mail().email(), ex.getMessage());
     }
   }
 
   @Async
-  void sendCompleteMail(UserEntity user) {
+  @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+  public void onWelcomeMail(WelcomeMailEvent event) {
     try {
-      mailService.sendCompleteUserMail(
-          CompleteUserMailDTO.builder()
-              .email(user.getEmail())
-              .name(user.getName())
-              .username(user.getUsername())
-              .createdAt(user.getCreatedAt())
-              .build());
+      mailService.sendWelcomeMail(event.mail());
     } catch (Exception ex) {
-      log.warn("Failed to send welcome email to {}: {}", user.getEmail(), ex.getMessage());
+      log.warn("Failed to send welcome email to {}: {}", event.mail().email(), ex.getMessage());
     }
   }
 }

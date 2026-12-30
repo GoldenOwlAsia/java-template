@@ -16,30 +16,46 @@ alwaysApply: false
 | Concern | Mechanism | Notes |
 |---------|-----------|--------|
 | App cache (e.g. articles) | Spring Cache + `RedisCacheConfig` | Per-cache TTL in `CacheConstant` |
-| Token blacklist / refresh consume | `StringRedisTemplate` | Keyed by JWT **`jti`** |
+| Token blacklist / refresh consume / session revoke | `StringRedisTemplate` | Keyed by JWT **`jti`**, sessions by **`fid`** |
+| Rate limit (login, sign-up, verification resend) | `AuthRateLimiter` (policy) → `RateLimitService` → `RedisRateLimitService` (Lua: `INCR` + `PEXPIRE` in one step) | Keys `auth:ratelimit:*`; fail-open; test profile uses `InMemoryRateLimitService` |
 
 Never store blacklist entries in `CacheManager` (no per-key TTL / wrong semantics).
 
 ## JWT
 
-- Access + refresh tokens include **`jti`** (`JwtServiceImpl`).
-- Redis keys: `auth:blacklist:access:{jti}`, `auth:blacklist:refresh:{jti}`.
+- Access + refresh tokens include **`jti`**, `token_type` and **`fid`** (session / refresh-token family); refresh tokens also carry OIDC `auth_time`. Claim names/values live in `auth.constant.JwtClaimConstant` — never inline the strings.
+- A login (`/login`, OAuth2 code exchange) starts a `JwtService.Session` (`Session.start`); refresh keeps the same session. Tokens without `fid` (issued before sessions existed) are a family of one: `TokenClaims.family()` falls back to `jti`.
+- Parse once: `JwtService.parse(token)` verifies signature + expiry and returns `Optional<TokenClaims>` (id, subject, type, expiresAt, familyId, authTime). Pass `TokenClaims` on (`TokenBlacklistService` takes claims, not raw tokens); do not re-parse the same token.
+- Tokens are created and read only through `JwtService`, on Spring Security's `NimbusJwtEncoder` / `NimbusJwtDecoder` (HS256). Do not add another JWT library.
+- Both share one key, so the Bearer `JwtDecoder` (`JwtConfig`) must reject anything but `token_type=access`. Do not drop that validator.
+- Redis keys: `auth:blacklist:access:{jti}`, `auth:blacklist:refresh:{jti}`, `auth:blacklist:family:{fid}` (TTL `refresh-token-exp`), `auth:oauth2:code:{sha256(code)}` (OAuth2 one-time code, only its hash, TTL `goldenowl.oauth2.login-code-exp`).
 - TTL = time until JWT `exp` (not a fixed 5 minutes).
 
 ## Refresh rotation
 
-- `AuthServiceImpl.refreshToken` must call `tryConsumeRefreshToken` (Redis **SET NX**).
-- First caller wins; reuse / concurrent refresh → `BlacklistedTokenException`.
-- Do not revert to `isBlacklisted` + later `blacklist` (race).
+- `AuthServiceImpl.refreshToken` order: token bad or expired, or session past `goldenowl.jwt.session-max-age` → 401; family revoked → 401; then `tryConsumeRefreshToken` (Redis **SET NX**); user deleted or not active → 401.
+- First caller wins. A consumed token coming back means a copy exists: **revoke the whole family** (`revokeFamily`) and 401. Owner and thief both have to log in again.
+- New tokens never outlive the session: expiry = min(configured exp, time left until `auth_time + session-max-age`).
+- Frontends must refresh single-flight (one refresh at a time per session); two tabs refreshing with the same token look exactly like theft.
+- Do not revert to `isBlacklisted` + later `blacklist` (race), and do not add a "grace window" for reuse.
 
 ## Logout / filter
 
-- Logout blacklists access + refresh via `blacklist*`.
-- `JwtBlacklistFilter` runs **before** `BearerTokenAuthenticationFilter` and checks access `jti`.
+- Logout requires a valid refresh token; a still-valid access token must have the same subject. Then it blacklists the access `jti` and revokes the refresh token's whole family (`revokeFamily`).
+- `JwtBlacklistFilter` runs **after** `BearerTokenAuthenticationFilter`, reads the verified `Jwt` from the security context, and checks access `jti` + `fid` in one `EXISTS` (`countExistingKeys`). It is a `@Component` only for injection: `SecurityConfig.jwtBlacklistFilterRegistration` disables Boot's automatic servlet registration so it runs once, inside the security chain.
+- Bearer header parsing: `auth.utils.BearerTokenUtils` — do not hand-roll `substring(7)`.
+- `SecurityConfig.bearerTokenResolver` returns no token for `/api/v1/auth/**`, so an expired access token still reaches logout (the controller reads the header). Do not remove it.
+
+## Sessions
+
+- `requestCache` is disabled: the default opens a session for every 401. Do not turn it back on.
+- CSRF is disabled, so the security context lives in `RequestAttributeSecurityContextRepository`, never the HTTP session. The session only holds the OAuth2 authorization request; `OAuth2LoginSuccessHandler` invalidates it after issuing JWTs.
 
 ## Resilience (intentional)
 
-- Redis down → **fail-open**: skip/allow rather than 503; app keeps running.
+- Redis down → **fail-open**: skip/allow rather than 503; app keeps running. Two exceptions fail **closed**: refreshing a token and the OAuth2 login code.
+- Refresh: `isFamilyRevoked` and `tryConsumeRefreshToken` throw `InvalidTokenException` (401, log in again) when Redis fails. Do not return `false` / `true` instead: `false` from consume means theft and revokes the session, `true` allows replay.
+- Fail **fast**: `RedisClientConfig` rejects commands while disconnected instead of queueing them, and `spring.data.redis.timeout` / `connect-timeout` are 1 s. Raising them makes every request slow during an outage (a login makes 4 Redis calls).
 - `LoggingCacheErrorHandler` on cache get/put/evict.
 - `management.health.redis.enabled=false` (and mail health off).
 
@@ -47,6 +63,30 @@ Never store blacklist entries in `CacheManager` (no per-key TTL / wrong semantic
 
 - Prod/dev: `TokenBlacklistServiceImpl` `@Profile("!test")`.
 - Test: `InMemoryTokenBlacklistService` `@Profile("test")` + Redis autoconfig excluded.
+
+## Rate limiting
+
+- Policy and limits live only in `AuthRateLimiter`; services call it with the client IP from the controller (`request.getRemoteAddr()`).
+- **Count first, then compare**: `RateLimitService#hit` increments atomically and returns the new total; over the limit → 429. Never add a separate "is it blocked?" read before counting — N parallel requests would all pass it (`AuthRateLimiterConcurrencyTest`).
+- Login limits **failures**, keyed by `username + IP` (5 / 15 min), plus a per-IP cap (20 / 15 min). `acquireLogin` counts every attempt before the password check; `recordLoginSuccess` resets the user+IP bucket and `release`s (DECR, never below 0) one hit from the IP bucket. Do not key login lockout on username alone — anyone could lock a user out.
+- A rejected attempt uses up only the bucket that rejected it: `acquire` stops there and `release`s the buckets counted before it. Order buckets narrowest first (user, then IP), so one user's retries cannot lock out everybody behind the same IP.
+- 429 carries `Retry-After` (seconds left in the window).
+- `server.forward-headers-strategy: native` makes the remote address the real client behind internal proxies. Do not switch to `framework` (it trusts any `X-Forwarded-For`).
+- `server.tomcat.remoteip.internal-proxies` (`TRUSTED_PROXIES`) defaults to loopback. Do not widen it to Tomcat's default private ranges.
+
+## OAuth2 login handoff
+
+- `OAuth2LoginSuccessHandler` never writes tokens: it redirects to `goldenowl.oauth2.redirect-uri?code=` with a code from `OAuth2LoginCodeService`; the frontend exchanges it at `POST /api/v1/auth/oauth2/token`. Failures redirect with `?error=`.
+- `RedisOAuth2LoginCodeService` consumes with `GETDEL` (single use) and fails **closed**. Test profile: `InMemoryOAuth2LoginCodeService`.
+
+## Login
+
+- Always run one `passwordEncoder.matches` (dummy hash for unknown users) — no early return before hashing.
+
+## OAuth2 linking
+
+- `CustomOAuth2UserService` requires a verified email (`email_verified`).
+- Linking to a `PENDING` account resets its password and verification token (blocks pre-registration takeover).
 
 ## Do not
 

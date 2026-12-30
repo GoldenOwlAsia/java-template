@@ -14,10 +14,12 @@ Each feature owns its full vertical slice:
 | Package | Put here | Do not put here |
 |---------|----------|-----------------|
 | `app` | Cross-cutting config, shared exceptions, `BaseEntity`, utils | Domain business rules |
-| `auth` | Login/signup/token/OAuth2/security/roles | User profile CRUD / order logic |
-| `user` | User persistence, profile, status/verification | JWT issuance |
+| `auth` | Login/signup/token/OAuth2/security: proving who you are, issuing tokens | Role/permission entities, user profile CRUD / order logic |
+| `user` | User persistence, profile, status/verification, roles + permissions (`RoleEntity`, `RoleService`, `RoleName`) | JWT issuance |
 | `article` | **Reference CRUD sample** for new features | Auth concerns |
-| `email` | Mail + Thymeleaf handlers | Domain workflows |
+| `email` | Mail + Thymeleaf templates | Domain workflows |
+
+Top-level packages must not form cycles (`ArchitectureTest`): `auth → user → email`, `article → user`, everything → `app`. If a new class makes `user` need `auth`, it belongs in `user`.
 
 ## Layering
 

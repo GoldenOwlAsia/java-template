@@ -22,7 +22,8 @@ alwaysApply: false
 - Soft delete: Hibernate `@SoftDelete` on the entity (not custom `@SQLDelete`/`@Where`).
 - `repository.deleteById` performs soft delete when `@SoftDelete` is present.
 - Relations: LAZY by default. Soft-deleted parent: `@NotFound(IGNORE)` like `ArticleEntity` — Hibernate **forces EAGER**, so do not also set `FetchType.LAZY`.
-- Active-only uniqueness (users): partial unique index `WHERE deleted IS NOT TRUE` (see `V7__...`).
+- Active-only uniqueness (users): partial unique index `WHERE deleted IS NOT TRUE` (see `V7__...`). Email is unique on `LOWER(email)` (`V10__...`) to match `findByEmailIgnoreCase`.
+- Dev-only seed data goes in `db/seed/dev/` (added to `spring.flyway.locations` in `application-dev.yml` only), never in `db/migration/`. A database used by `dev` therefore fails Flyway validation on `prod`; keep them separate, do not relax validation.
 
 ## Permission seeding (new features)
 

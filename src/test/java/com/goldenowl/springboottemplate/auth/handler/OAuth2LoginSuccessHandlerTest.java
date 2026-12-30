@@ -2,29 +2,30 @@ package com.goldenowl.springboottemplate.auth.handler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.goldenowl.springboottemplate.auth.dto.LoginResponseDTO;
-import com.goldenowl.springboottemplate.auth.service.AuthService;
-import jakarta.servlet.http.HttpServletRequest;
+import com.goldenowl.springboottemplate.auth.properties.OAuth2Properties;
+import com.goldenowl.springboottemplate.auth.service.OAuth2LoginCodeService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.core.Authentication;
-import tools.jackson.databind.json.JsonMapper;
 
 @ExtendWith(MockitoExtension.class)
 class OAuth2LoginSuccessHandlerTest {
 
-  @Mock private AuthService authService;
+  private static final String REDIRECT = "http://localhost:3000/oauth2/callback";
 
-  @Mock private HttpServletRequest request;
+  @Mock private OAuth2LoginCodeService codeService;
 
   @Mock private Authentication authentication;
+
+  private MockHttpServletRequest request;
 
   private MockHttpServletResponse response;
 
@@ -32,23 +33,41 @@ class OAuth2LoginSuccessHandlerTest {
 
   @BeforeEach
   void setUp() {
+    request = new MockHttpServletRequest();
     response = new MockHttpServletResponse();
-    handler = new OAuth2LoginSuccessHandler(JsonMapper.builder().build(), authService);
+    OAuth2Properties properties = new OAuth2Properties();
+    properties.setRedirectUri(REDIRECT);
+    handler = new OAuth2LoginSuccessHandler(codeService, properties);
+    when(authentication.getName()).thenReturn("alice");
   }
 
   @Test
-  void onAuthenticationSuccess_writesLoginJson() throws Exception {
-    LoginResponseDTO loginResponse = new LoginResponseDTO();
-    loginResponse.setUsername("alice");
-    loginResponse.setToken("access");
-    when(authentication.getName()).thenReturn("alice");
-    when(authService.getLoginResponseWithAssignedTokens("alice")).thenReturn(loginResponse);
+  void onAuthenticationSuccess_redirectsWithCodeAndNoTokens() throws Exception {
+    when(codeService.issue("alice")).thenReturn("one-time-code");
 
     handler.onAuthenticationSuccess(request, response, authentication);
 
-    assertEquals(200, response.getStatus());
-    assertTrue(response.getContentAsString().contains("alice"));
-    assertTrue(response.getContentAsString().contains("access"));
-    verify(authService).getLoginResponseWithAssignedTokens("alice");
+    assertEquals(REDIRECT + "?code=one-time-code", response.getRedirectedUrl());
+    assertEquals("", response.getContentAsString());
+  }
+
+  @Test
+  void onAuthenticationSuccess_invalidatesOAuthSession() throws Exception {
+    MockHttpSession session = new MockHttpSession();
+    request.setSession(session);
+    when(codeService.issue("alice")).thenReturn("one-time-code");
+
+    handler.onAuthenticationSuccess(request, response, authentication);
+
+    assertTrue(session.isInvalid());
+  }
+
+  @Test
+  void onAuthenticationSuccess_redirectsWithErrorWhenCodeCannotBeIssued() throws Exception {
+    when(codeService.issue("alice")).thenThrow(new IllegalStateException("redis down"));
+
+    handler.onAuthenticationSuccess(request, response, authentication);
+
+    assertEquals(REDIRECT + "?error=server_error", response.getRedirectedUrl());
   }
 }

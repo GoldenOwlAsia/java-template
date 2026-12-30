@@ -7,8 +7,4 @@ public class ResourceAlreadyExistsException extends RuntimeException {
         "%s already exists with the given input data %s : '%s'"
             .formatted(resourceName, fieldName, fieldValue));
   }
-
-  public ResourceAlreadyExistsException(String message) {
-    super(message);
-  }
 }

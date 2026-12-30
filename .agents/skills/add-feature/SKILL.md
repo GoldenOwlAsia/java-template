@@ -36,6 +36,7 @@ Ask only if missing:
 src/main/java/com/goldenowl/springboottemplate/<feature>/
   controller/<Feature>Controller.java      # package-private class
   service/<Feature>Service.java            # public interface
+  service/<Feature>Access.java             # ownership check for @PreAuthorize
   service/impl/<Feature>ServiceImpl.java   # package-private
   repository/<Feature>Repository.java
   entity/<Feature>Entity.java              # extends BaseEntity
@@ -55,12 +56,12 @@ Tests (same packages under `src/test/java/...`):
 1. **Flyway** — skill **add-flyway-migration**: next `V{n}__*.sql` with `GO_*` table **and** `GO_PERMISSION` / `GO_ROLE_PERMISSIONS` inserts. Article perms live in `V2` — do not edit `V2`/`V4`; never `ddl-auto` outside tests.
 2. **Entity** — extend `BaseEntity`; `@Table(name = "GO_…")`; `@SoftDelete`. Default relations **LAZY**. Soft-deleted parent (article `author`): `@NotFound(IGNORE)` + **EAGER** (Hibernate forces it — do not also set `LAZY`).
 3. **Repository** — Spring Data JPA; `@EntityGraph` on paging/detail like `findAll` / `findDetailedById`.
-4. **DTOs + Mapper** — MapStruct `@Mapper(uses = {UserMapper.class})` when flattening author; `@NotBlank(message=...)` on save DTO; ignore `id`/`ol`/audit on DTO → entity.
-5. **Service** — public interface + package-private `@Service` `@Transactional` `@RequiredArgsConstructor` `@Slf4j` impl. Set author via `AuthenticationUtils.getCurrentUsername()` + `UserService` like article. `log.info` milestones; `app.exception.*`; never log secrets.
-6. **Controller** — `/api/v1/<plural>`; create → `201` + Location; `@PreAuthorize("hasAuthority('<FEATURE>_READ|CREATE|UPDATE|DELETE')")`; `GET .../paging` + `@PageableDefault`.
+4. **DTOs + Mapper** — DTOs are `record`s. MapStruct; flatten author with `@Mapping(target = "username", source = "author.username")` and ignore `author` when mapping the save DTO to the entity; `@NotBlank` + `@Size(max = …)` with messages on every save DTO field; ignore `id`/`ol`/audit on DTO → entity.
+5. **Service** — public interface + package-private `@Service` `@Transactional(readOnly = true)` `@RequiredArgsConstructor` `@Slf4j` impl; writing methods get `@Transactional`. The controller passes the author username (`Authentication#getName()`) into `create…(authorUsername, dto)`, and the service loads it via `UserService` like article. `log.info` milestones; `app.exception.*`; never log secrets.
+6. **Controller** — `/api/v1/<plural>`; create → `201` + Location; update/delete → `204`; reads → no `@ResponseStatus`; `@PreAuthorize("hasAuthority('<FEATURE>_READ|CREATE|UPDATE|DELETE')")`; update/delete also require ownership like `ArticleController` (`AUTHOR_OR_ADMIN` + a `<Feature>Access` `@Component("<feature>Access")` backed by `existsByIdAnd<Owner>Username`); list is `GET /api/v1/<plural>` + `@PageableDefault`, and call `PageableUtils.requireSortableBy(pageable, SORTABLE_FIELDS)` first so clients cannot sort by hidden columns.
 7. **Cache** — default **off**. Strip cache annotations from the article clone. Only if asked: `CacheConstant` + TTL in `RedisCacheConfig` + `@Cacheable`/`@CacheEvict`.
 8. **Security** — already authenticated; do not edit `SecurityConfig` unless the user wants public routes.
-9. **Tests** — clone `ArticleControllerTest` / `ArticleServiceImplTest`: `@WebMvcTest` + `@ActiveProfiles(TEST)` + `@Import({SecurityConfigTest.class, GlobalExceptionHandler.class})` + `@WithMockUser(authorities = {…})`. No real Redis/Postgres.
+9. **Tests** — clone `ArticleControllerTest` / `ArticleServiceImplTest`: `@WebMvcTest` + `@ActiveProfiles(TEST)` + `@Import({TestSecurityConfig.class, GlobalExceptionHandler.class})` + `@MockitoBean` for `TokenBlacklistService` (used by `JwtBlacklistFilter`) + `@WithMockUser(authorities = {…})`. No real Redis/Postgres.
 
 ## 4. Do / don't
 
@@ -95,14 +96,15 @@ Rename map (keep article wiring; drop cache):
 |----------------|--------------|
 | `ArticleController` | `ProductController` — `/api/v1/products` |
 | `ArticleService` / `ArticleServiceImpl` | `ProductService` / `ProductServiceImpl` — **no** `@Cacheable` / `@CacheEvict` |
+| `ArticleAccess` | `ProductAccess` — `@Component("productAccess")` |
 | `ArticleRepository` | `ProductRepository` — keep `@EntityGraph` + `findDetailedById` |
 | `ArticleEntity` | `ProductEntity` — `@Table(name = "GO_PRODUCT")`, `@SoftDelete`, author `@NotFound` |
-| `ArticleDTO` / `DetailDTO` / `SaveDTO` | `ProductDTO` / `ProductDetailDTO` / `ProductSaveDTO` |
-| `ArticleMapper` | `ProductMapper` — `uses = UserMapper`, flatten `author.username` |
+| `ArticleDTO` / `DetailDTO` / `AuthorDTO` / `SaveDTO` | `ProductDTO` / `ProductDetailDTO` / `ProductAuthorDTO` / `ProductSaveDTO` |
+| `ArticleMapper` | `ProductMapper` — flatten `author.username`, ignore `author` on save |
 | Controller/service tests | `ProductControllerTest` / `ProductServiceImplTest` — authorities `PRODUCT_*` |
 | `ARTICLE_*` | `PRODUCT_*` |
 
-Also clone (same classes, not renamed): `UserService` + `AuthenticationUtils` for current user as author.
+Also reuse (same classes, not renamed): `UserService` to load the author passed in from the controller.
 
 Flyway: **new** `V{n}__product.sql` (`GO_PRODUCT` like `V4` **plus** permission/role inserts; do not edit `V2`/`V4`).
 
@@ -115,7 +117,9 @@ Stop and ask before cache, `permitAll`, or extra domains.
 - [ ] Package tree complete under `<feature>/`
 - [ ] New Flyway version: table + permission seeds (old `V*` untouched)
 - [ ] `@PreAuthorize` names match seeded `GO_PERMISSION`
+- [ ] List endpoint whitelists `sort` fields
+- [ ] Update/delete check ownership (`<Feature>Access`) with owner, non-owner and admin tests
 - [ ] No cache/`SecurityConfig` changes unless requested
 - [ ] Controller + service + tests exist (WebMvcTest profile `test`)
 - [ ] `./mvnw spotless:apply`
-- [ ] `./mvnw -Dtest=<Feature>ControllerTest,<Feature>ServiceImplTest test`
+- [ ] `./mvnw test -Dtest=<Feature>ControllerTest,<Feature>ServiceImplTest`

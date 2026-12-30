@@ -16,7 +16,7 @@ Java 21 · Spring Boot 4.1 · package-by-feature (`app`, `auth`, `user`, `articl
 ```text
 app/       shared config, BaseEntity, exceptions
 auth/      JWT, OAuth2, security, token blacklist
-user/      profile / status
+user/      profile / status, roles + permissions
 article/   CRUD sample (+ cache) — clone for new features
 email/     mail + Thymeleaf
 db/migration/   Flyway only
@@ -54,4 +54,4 @@ docker compose up -d app-postgres-db app-redis
 
 ## Hard boundaries
 
-No secrets in git · no Redisson unless asked · no blacklist on Spring Cache · JWT `jti` + SET NX refresh · Redis fail-open · health redis/mail off · no drive-by refactors.
+No secrets in git · no Redisson unless asked · no blacklist on Spring Cache · JWT `jti` + SET NX refresh · Redis fail-open (refresh + OAuth2 code fail-closed) · health redis/mail off · no drive-by refactors.

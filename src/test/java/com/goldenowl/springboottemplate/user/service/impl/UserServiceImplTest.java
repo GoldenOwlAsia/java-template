@@ -31,8 +31,7 @@ class UserServiceImplTest {
   void getProfileByUsername_returnsMappedProfile() {
     UserEntity user = new UserEntity();
     user.setUsername("bob");
-    UserProfileDTO profile = new UserProfileDTO();
-    profile.setUsername("bob");
+    UserProfileDTO profile = new UserProfileDTO(null, "bob", null, null, null, null);
 
     when(userRepository.findByUsernameAndStatus("bob", UserStatus.ACTIVE))
         .thenReturn(Optional.of(user));
@@ -40,7 +39,7 @@ class UserServiceImplTest {
 
     UserProfileDTO result = userService.getProfileByUsername("bob");
 
-    assertEquals("bob", result.getUsername());
+    assertEquals("bob", result.username());
     verify(userMapper).mapToProfileDTO(user);
   }
 

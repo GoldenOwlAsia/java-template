@@ -1,6 +1,8 @@
 package com.goldenowl.springboottemplate.auth.filter;
 
-import com.goldenowl.springboottemplate.app.dto.ErrorResponseDTO;
+import com.goldenowl.springboottemplate.app.exception.ErrorResponseWriter;
+import com.goldenowl.springboottemplate.auth.constant.JwtClaimConstant;
+import com.goldenowl.springboottemplate.auth.service.JwtService.TokenClaims;
 import com.goldenowl.springboottemplate.auth.service.TokenBlacklistService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -8,50 +10,49 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
-import tools.jackson.databind.json.JsonMapper;
 
+/**
+ * Rejects revoked access tokens. Runs after {@code BearerTokenAuthenticationFilter}
+ * (SecurityConfig), so it reads the already-verified {@link Jwt} instead of parsing it again.
+ */
 @Component
 @RequiredArgsConstructor
 public class JwtBlacklistFilter extends OncePerRequestFilter {
 
   private final TokenBlacklistService tokenBlacklistService;
 
-  private final JsonMapper jsonMapper;
+  private final ErrorResponseWriter errorResponseWriter;
 
   @Override
   protected void doFilterInternal(
       HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
       throws ServletException, IOException {
-    String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
-
-    if (authHeader != null && authHeader.startsWith("Bearer ")) {
-      String accessToken = authHeader.substring(7);
-      if (tokenBlacklistService.isAccessTokenBlacklisted(accessToken)) {
-        writeError(response, HttpStatus.UNAUTHORIZED, "Access token has been blacklisted", request);
-        return;
-      }
+    Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+    if (authentication instanceof JwtAuthenticationToken jwtAuthentication
+        && tokenBlacklistService.isAccessTokenBlacklisted(claimsOf(jwtAuthentication.getToken()))) {
+      SecurityContextHolder.clearContext();
+      errorResponseWriter.write(
+          request, response, HttpStatus.UNAUTHORIZED, "Access token has been blacklisted");
+      return;
     }
-
     filterChain.doFilter(request, response);
   }
 
-  private void writeError(
-      HttpServletResponse response, HttpStatus status, String message, HttpServletRequest request)
-      throws IOException {
-    response.setStatus(status.value());
-    response.setCharacterEncoding("UTF-8");
-    response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-    jsonMapper.writeValue(
-        response.getWriter(),
-        ErrorResponseDTO.builder()
-            .status(status.value())
-            .message(message)
-            .path(request.getRequestURI())
-            .build());
+  // The resource-server decoder only accepts access tokens (JwtConfig).
+  private static TokenClaims claimsOf(Jwt jwt) {
+    return new TokenClaims(
+        jwt.getId(),
+        jwt.getSubject(),
+        JwtClaimConstant.ACCESS_TOKEN,
+        jwt.getExpiresAt(),
+        jwt.getClaimAsString(JwtClaimConstant.FAMILY_ID),
+        null);
   }
 }

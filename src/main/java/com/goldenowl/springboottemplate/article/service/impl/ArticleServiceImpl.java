@@ -2,7 +2,6 @@ package com.goldenowl.springboottemplate.article.service.impl;
 
 import com.goldenowl.springboottemplate.app.constant.CacheConstant;
 import com.goldenowl.springboottemplate.app.exception.ResourceNotFoundException;
-import com.goldenowl.springboottemplate.app.utils.AuthenticationUtils;
 import com.goldenowl.springboottemplate.article.dto.ArticleDTO;
 import com.goldenowl.springboottemplate.article.dto.ArticleDetailDTO;
 import com.goldenowl.springboottemplate.article.dto.ArticleSaveDTO;
@@ -10,7 +9,6 @@ import com.goldenowl.springboottemplate.article.entity.ArticleEntity;
 import com.goldenowl.springboottemplate.article.mapper.ArticleMapper;
 import com.goldenowl.springboottemplate.article.repository.ArticleRepository;
 import com.goldenowl.springboottemplate.article.service.ArticleService;
-import com.goldenowl.springboottemplate.user.entity.UserEntity;
 import com.goldenowl.springboottemplate.user.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -22,7 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-@Transactional
+@Transactional(readOnly = true)
 @RequiredArgsConstructor
 @Slf4j
 class ArticleServiceImpl implements ArticleService {
@@ -34,22 +32,19 @@ class ArticleServiceImpl implements ArticleService {
   private final ArticleMapper articleMapper;
 
   @Override
-  public String createArticle(ArticleSaveDTO articleSaveDTO) {
-    log.info("Creating article with title: {}", articleSaveDTO.getTitle());
-    // Get author
-    UserEntity author = userService.getUserByUsername(AuthenticationUtils.getCurrentUsername());
-
-    // Set article data
+  @Transactional
+  public String createArticle(String authorUsername, ArticleSaveDTO articleSaveDTO) {
+    log.info("Creating article with title: {}", articleSaveDTO.title());
     ArticleEntity articleEntity = articleMapper.mapToEntity(articleSaveDTO);
-    articleEntity.setAuthor(author);
+    articleEntity.setAuthor(userService.getUserByUsername(authorUsername));
 
-    var savedEntity = articleRepository.save(articleEntity);
+    ArticleEntity savedEntity = articleRepository.save(articleEntity);
     log.info("Article created successfully with ID: {}", savedEntity.getId());
-
     return savedEntity.getId();
   }
 
   @Override
+  @Transactional
   @CacheEvict(value = CacheConstant.ARTICLE_DETAIL, key = "#id")
   public void updateArticle(String id, ArticleSaveDTO articleSaveDTO) {
     ArticleEntity articleEntity = getArticleEntity(id);
@@ -58,6 +53,7 @@ class ArticleServiceImpl implements ArticleService {
   }
 
   @Override
+  @Transactional
   @CacheEvict(value = CacheConstant.ARTICLE_DETAIL, key = "#id")
   public void deleteArticle(String id) {
     log.info("Deleting article with ID: {}", id);
@@ -71,16 +67,14 @@ class ArticleServiceImpl implements ArticleService {
   @Override
   public Page<ArticleDTO> getArticles(Pageable pageable) {
     log.debug("Fetching articles with pageable: {}", pageable);
-    Page<ArticleEntity> articleEntityPage = articleRepository.findAll(pageable);
-    return articleEntityPage.map(articleMapper::mapToDto);
+    return articleRepository.findAll(pageable).map(articleMapper::mapToDto);
   }
 
   @Override
   @Cacheable(value = CacheConstant.ARTICLE_DETAIL, key = "#id")
   public ArticleDetailDTO getArticleDetailById(String id) {
-    log.info("Fetching article detail for ID: {}", id);
-    var article = getArticleEntity(id);
-    return articleMapper.mapToArticleDetailDTO(article);
+    log.debug("Fetching article detail for ID: {}", id);
+    return articleMapper.mapToArticleDetailDTO(getArticleEntity(id));
   }
 
   private ArticleEntity getArticleEntity(String id) {
