@@ -1,5 +1,5 @@
 # ---- Build ----
-FROM eclipse-temurin:21-jdk-alpine AS build
+FROM eclipse-temurin:25-jdk-alpine AS build
 
 WORKDIR /app
 
@@ -21,7 +21,7 @@ RUN ./mvnw -B -q clean package -DskipTests \
     && java -Djarmode=tools -jar application.jar extract --layers --destination /app/extracted
 
 # ---- Runtime ----
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 
 RUN addgroup -S spring && adduser -S spring -G spring
 
